@@ -225,6 +225,7 @@ class AccountDataService extends ChangeNotifier with WidgetsBindingObserver {
         }
       }
       if (canStoreRuns) {
+        VehicleDiagnostics.instance?.beginCloudHistory(owner);
         final store =
             ObdController.instance.repository as SqliteObdRecordingRepository;
         // Automatically back up completed account runs. Offline runs require
@@ -258,6 +259,7 @@ class AccountDataService extends ChangeNotifier with WidgetsBindingObserver {
             compressed: true,
           ),
         );
+        final history = <Map<String, dynamic>>[];
         for (var offset = 0; ; offset += 50) {
           final page = await client
               .from('obd_recording_sessions')
@@ -269,6 +271,7 @@ class AccountDataService extends ChangeNotifier with WidgetsBindingObserver {
               .range(offset, offset + 49)
               .timeout(const Duration(seconds: 15));
           _check(owner);
+          history.addAll(page);
           for (final run in page) {
             if (existing.contains(run['id'])) continue;
             message = 'Restoring saved runs ($restoredRuns restored)...';
@@ -309,6 +312,16 @@ class AccountDataService extends ChangeNotifier with WidgetsBindingObserver {
           }
           if (page.length < 50) break;
         }
+        if (syncError == null) {
+          message = 'Checking calibration from uploaded driving history...';
+          notifyListeners();
+          await VehicleDiagnostics.instance?.completeCloudHistory(
+            owner,
+            history,
+          );
+          _check(owner);
+          syncError = VehicleDiagnostics.instance?.error;
+        }
         // Pending uploads can be large too. Do not make drive restoration wait
         // for them; their own durable queue and retry handling remain active.
         unawaited(RecordingSyncService.instance?.retryPending());
@@ -337,6 +350,7 @@ class AccountDataService extends ChangeNotifier with WidgetsBindingObserver {
       syncError = _syncErrorMessage(error);
       message = 'Cloud sync unavailable. $syncError Saved phone data is safe.';
     } finally {
+      VehicleDiagnostics.instance?.cancelCloudHistory(owner);
       if (!carsReady.isCompleted) carsReady.complete();
       restoredSamples = 0;
       restoreTotalSamples = 0;

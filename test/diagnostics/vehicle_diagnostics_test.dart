@@ -98,23 +98,23 @@ void main() {
     await pipeline.evaluate(clean);
     await pipeline.refresh();
     expect((await pipeline.result(clean))?['reference'], true);
-    expect((await pipeline.result(unknown))?['status'], 'Checked');
+    expect((await pipeline.result(unknown))?['status'], 'Learning baseline');
     final faultResult = (await pipeline.result(fault))!;
     expect(faultResult['reference'], false);
-    expect(faultResult['events'], isNotEmpty);
-    expect(
-      faultResult['events'][0]['related_session_codes'][0]['code'],
-      'P0101',
-    );
+    expect(faultResult['events'], isEmpty);
+    expect(faultResult['dtc_evidence'][0]['code'], 'P0101');
 
     final other = await record('car-b', 12);
     await pipeline.refresh();
     expect((await pipeline.result(other))?['model_version'], 0);
     final summary = (await pipeline.healthSummary('car-a'))!;
-    expect(summary['reference_version'], 1);
+    expect(summary['reference_version'], 0);
     expect(summary['saved'], 3);
-    expect(summary['checked'], 2);
-    expect(summary['findings'], isNotEmpty);
+    expect(summary['checked'], 0);
+    expect(summary['findings'], isEmpty);
+    expect(summary['calibration']['state'], 'collecting');
+    expect(summary['calibration']['qualified_drives'], 1);
+    expect(summary['calibration']['progress'], lessThan(100));
     final range = summary['contexts']['idling:ordinary:initial']['16'];
     expect(range['low'], 3);
     expect(range['high'], 15);

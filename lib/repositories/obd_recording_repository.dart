@@ -113,7 +113,7 @@ class SqliteObdRecordingRepository implements RecordingStore {
         databasePath ??
             path.join(await selected.getDatabasesPath(), 'obd_recordings.db'),
         options: OpenDatabaseOptions(
-          version: 4,
+          version: 5,
           onConfigure: (db) => db.execute('PRAGMA foreign_keys = ON'),
           onCreate: (db, _) async {
             await db.execute('''CREATE TABLE sessions (
@@ -132,11 +132,13 @@ class SqliteObdRecordingRepository implements RecordingStore {
             await _upgrade(db);
             await _createRestoreStaging(db);
             await _createDiagnostics(db);
+            await _createCalibration(db);
           },
           onUpgrade: (db, oldVersion, _) async {
             if (oldVersion < 2) await _upgrade(db);
             if (oldVersion < 3) await _createRestoreStaging(db);
             if (oldVersion < 4) await _createDiagnostics(db);
+            if (oldVersion < 5) await _createCalibration(db);
           },
         ),
       );
@@ -144,6 +146,18 @@ class SqliteObdRecordingRepository implements RecordingStore {
       _database = null;
       rethrow;
     }
+  }
+
+  static Future<void> _createCalibration(Database db) async {
+    await db.execute('''CREATE TABLE diagnostic_calibrations (
+      vehicle_key TEXT PRIMARY KEY, payload TEXT NOT NULL)''');
+    await db.execute('''CREATE TABLE diagnostic_calibration_runs (
+      session_id INTEGER PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
+      vehicle_key TEXT NOT NULL, payload TEXT NOT NULL)''');
+    await db.execute(
+      'CREATE INDEX calibration_runs_vehicle '
+      'ON diagnostic_calibration_runs(vehicle_key)',
+    );
   }
 
   static Future<void> _createDiagnostics(Database db) async {
