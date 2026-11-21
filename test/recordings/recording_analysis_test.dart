@@ -1,4 +1,8 @@
 import 'package:flutter_test/flutter_test.dart';
+
+import 'dart:convert';
+
+import 'package:crypto/crypto.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:autopulse_ai/models/obd.dart';
 import 'package:autopulse_ai/repositories/obd_recording_repository.dart';
@@ -72,6 +76,20 @@ void main() {
     expect(lines.last, contains('"Engine RPM",,"rpm","noData"'));
     expect(lines[1], contains('"2026-01-01T00:00:00.000Z"'));
     expect(lines[1], contains(',100,"7E8"'));
+    final csv = chunks.join();
+    expect(csv.replaceAll('\r\n', ''), isNot(contains('\n')));
+    final digest = sha256.convert(utf8.encode(csv)).toString();
+    final metadata = jsonDecode(
+      recordingManifest(
+        await store.recording(id),
+        await analyzeRecording(store, id),
+        csvSha256: digest,
+      ),
+    ) as Map;
+    expect(metadata['row_count'], 252);
+    expect(metadata['csv_sha256'], digest);
+    expect(metadata['signals']['0C']['quality_counts']['noData'], 1);
+    expect(metadata['diagnostics']['status'], 'not_analyzed');
   });
 
   test('CSV quotes delimiters and neutralizes text formulas without changing numbers', () {

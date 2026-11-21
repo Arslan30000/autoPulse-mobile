@@ -1,6 +1,9 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart';
+import 'package:autopulse_ai/services/diagnostics/vehicle_diagnostics.dart';
+
 import 'package:flutter/material.dart';
 import 'package:autopulse_ai/core/widgets/saved_diagnostic_panel.dart';
 import 'package:autopulse_ai/core/widgets/obd_telemetry_chart.dart';
@@ -458,7 +461,13 @@ class _RecordingDetailsScreenState extends State<RecordingDetailsScreen> {
   Future<void> _export(Rect origin) async {
     setState(() => _exporting = true);
     try {
-      final directory = await getTemporaryDirectory();
+      final directory = Directory(
+        path.join(
+          (await getApplicationDocumentsDirectory()).path,
+          'recording_exports',
+        ),
+      );
+      await directory.create(recursive: true);
       final file = File(
         path.join(directory.path, 'obd-${_recording.cloudId}.csv'),
       );
@@ -471,10 +480,26 @@ class _RecordingDetailsScreenState extends State<RecordingDetailsScreen> {
       } finally {
         await sink.close();
       }
+      final digest = await sha256.bind(file.openRead()).first;
+      final metadata = File(
+        path.join(directory.path, 'obd-${_recording.cloudId}.metadata.json'),
+      );
+      await metadata.writeAsString(
+        recordingManifest(
+          _recording,
+          await analyzeRecording(widget.store, _recording.id),
+          csvSha256: digest.toString(),
+          diagnostic: await VehicleDiagnostics.instance?.result(_recording.id),
+        ),
+        flush: true,
+      );
       if (!mounted) return;
       await SharePlus.instance.share(
         ShareParams(
-          files: [XFile(file.path, mimeType: 'text/csv')],
+          files: [
+            XFile(file.path, mimeType: 'text/csv'),
+            XFile(metadata.path, mimeType: 'application/json'),
+          ],
           subject: 'OBD recording: ${_recording.vehicleName}',
           sharePositionOrigin: origin,
         ),

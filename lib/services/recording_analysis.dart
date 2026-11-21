@@ -1,4 +1,7 @@
 import 'package:autopulse_ai/models/obd.dart';
+
+import 'dart:convert';
+
 import 'package:autopulse_ai/repositories/obd_recording_repository.dart';
 
 class PidQuality {
@@ -80,25 +83,75 @@ Future<void> exportRecordingCsv(
     final buffer = StringBuffer();
     for (final row in page) {
       final sample = row.sample;
-      buffer.writeln(
-        [
-          recording.cloudId,
-          row.id,
-          recording.vehicleName,
-          recording.adapterName,
-          sample.parameter.pidHex,
-          sample.parameter.label,
-          sample.value,
-          row.unit,
-          sample.status.name,
-          sample.requestedAt.toUtc().toIso8601String(),
-          sample.receivedAt.toUtc().toIso8601String(),
-          sample.latencyMs,
-          sample.source,
-        ].map(csvCell).join(','),
-      );
+      final cells = [
+        recording.cloudId,
+        row.id,
+        recording.vehicleName,
+        recording.adapterName,
+        sample.parameter.pidHex,
+        sample.parameter.label,
+        sample.value,
+        row.unit,
+        sample.status.name,
+        sample.requestedAt.toUtc().toIso8601String(),
+        sample.receivedAt.toUtc().toIso8601String(),
+        sample.latencyMs,
+        sample.source,
+      ].map(csvCell).join(',');
+      buffer.write('$cells\r\n');
     }
     await write(buffer.toString());
     cursor = page.last.id;
   }
 }
+
+/// Companion provenance keeps the raw CSV contract stable for existing readers.
+/// No absent reading is filled, no sample ID is renumbered, and no fault label
+/// is inferred from a PID's display label.
+String recordingManifest(
+  ObdRecording recording,
+  Map<ObdParameter, PidQuality> quality, {
+  required String csvSha256,
+  Map<String, dynamic>? diagnostic,
+}) => const JsonEncoder.withIndent('  ').convert({
+  'schema_version': 1,
+  'format': 'autopulse.obd.long.v1',
+  'csv_sha256': csvSha256,
+  'session_id': recording.cloudId,
+  'vehicle_id': recording.vehicle?.id,
+  'vehicle': recording.vehicleName,
+  'started_at_utc': recording.startedAt.toUtc().toIso8601String(),
+  'ended_at_utc': recording.endedAt?.toUtc().toIso8601String(),
+  'row_count': quality.values.fold<int>(0, (n, q) => n + q.total),
+  'timestamp_basis':
+      'UTC ISO 8601; received time is the causal observation time',
+  'identity': ['session_id', 'sample_id'],
+  'pid_encoding': 'two uppercase hexadecimal characters (10 = MAF 0x10)',
+  'label_meaning': 'PID display name, not an ML class or fault label',
+  'missing_values':
+      'blank; quality preserves the failed attempt; never zero-filled',
+  'signals': {
+    for (final entry in quality.entries)
+      entry.key.pidHex: {
+        'name': entry.key.label,
+        'unit': entry.key.unit,
+        'attempts': entry.value.total,
+        'valid': entry.value.valid,
+        'quality_counts': {
+          for (final q in entry.value.counts.entries) q.key.name: q.value,
+        },
+        'clock_discontinuities': entry.value.clockDiscontinuities,
+      },
+  },
+  'diagnostics': diagnostic == null
+      ? {'status': 'not_analyzed'}
+      : {
+          'reference_version': diagnostic['reference_version'],
+          'context_model': diagnostic['context_model'],
+          'calibration_phase': diagnostic['calibration_phase'],
+          'used_for_reference': diagnostic['reference'],
+          'dtc_gate': diagnostic['dtc_gate'],
+          'dtc_evidence': diagnostic['dtc_evidence'],
+          'daily_health': diagnostic['daily_health'],
+        },
+});
