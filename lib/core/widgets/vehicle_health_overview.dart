@@ -4,6 +4,11 @@ import 'package:autopulse_ai/navigation/app_router.dart';
 import 'package:autopulse_ai/services/diagnostics/vehicle_diagnostics.dart';
 import 'package:flutter/material.dart';
 
+import 'dart:async';
+
+import 'package:autopulse_ai/core/widgets/calibration_health_panel.dart';
+import 'package:autopulse_ai/services/account_service.dart';
+
 class VehicleHealthOverview extends StatefulWidget {
   const VehicleHealthOverview({super.key, required this.vehicleId});
   final String? vehicleId;
@@ -12,16 +17,23 @@ class VehicleHealthOverview extends StatefulWidget {
   State<VehicleHealthOverview> createState() => _VehicleHealthOverviewState();
 }
 
-class _VehicleHealthOverviewState extends State<VehicleHealthOverview> {
+class _VehicleHealthOverviewState extends State<VehicleHealthOverview>
+    with WidgetsBindingObserver {
   final _service = VehicleDiagnostics.instance;
   Future<Map<String, dynamic>?>? _summary;
   String? _condition;
+  Timer? _dayTimer;
+  StreamSubscription<void>? _account;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _scheduleDay();
+    _account = AccountService.instance.changes.listen((_) => _reload());
     _summary = _service?.healthSummary(widget.vehicleId);
     _service?.addListener(_reload);
+    AccountDataService.instance.addListener(_syncChanged);
   }
 
   @override
@@ -35,14 +47,42 @@ class _VehicleHealthOverviewState extends State<VehicleHealthOverview> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _dayTimer?.cancel();
+    _account?.cancel();
     _service?.removeListener(_reload);
+    AccountDataService.instance.removeListener(_syncChanged);
     super.dispose();
+  }
+
+  void _scheduleDay() {
+    _dayTimer?.cancel();
+    final now = DateTime.now();
+    _dayTimer = Timer(
+      DateTime(now.year, now.month, now.day + 1).difference(now),
+      () {
+        _reload();
+        _scheduleDay();
+      },
+    );
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _reload();
+      _scheduleDay();
+    }
   }
 
   void _reload() {
     if (mounted) {
       setState(() => _summary = _service?.healthSummary(widget.vehicleId));
     }
+  }
+
+  void _syncChanged() {
+    if (mounted) setState(() {});
   }
 
   String _label(String condition) {
@@ -53,11 +93,11 @@ class _VehicleHealthOverviewState extends State<VehicleHealthOverview> {
       if (parts.contains('demand')) 'High demand',
       if (parts.contains('initial')) 'Early drive',
       if (parts.contains('later')) 'Later drive',
-    ].join(' Â· ');
+    ].join(' \u00b7 ');
   }
 
   String _range(Map signal, String unit) =>
-      '${(signal['low'] as num).toStringAsFixed(1)}â€“'
+      '${(signal['low'] as num).toStringAsFixed(1)}\u2013'
       '${(signal['high'] as num).toStringAsFixed(1)} $unit';
 
   Future<void> _openFinding(int id) async {
@@ -68,6 +108,7 @@ class _VehicleHealthOverviewState extends State<VehicleHealthOverview> {
 
   @override
   Widget build(BuildContext context) => FutureBuilder<Map<String, dynamic>?>(
+    key: ValueKey('${AccountService.instance.userId}:${widget.vehicleId}'),
     future: _summary,
     builder: (context, snapshot) {
       final theme = Theme.of(context);
@@ -77,7 +118,8 @@ class _VehicleHealthOverviewState extends State<VehicleHealthOverview> {
           child: const Text('Retry loading vehicle baseline'),
         );
       }
-      if (snapshot.connectionState == ConnectionState.waiting) {
+      if (snapshot.connectionState == ConnectionState.waiting &&
+          !snapshot.hasData) {
         return const LinearProgressIndicator(
           semanticsLabel: 'Loading vehicle baseline',
         );
@@ -106,19 +148,50 @@ class _VehicleHealthOverviewState extends State<VehicleHealthOverview> {
       final findings = summary['findings'] as List;
       final saved = summary['saved'] as int;
       final analyzed = summary['analyzed'] as int;
+      final calibration = Map<String, dynamic>.from(
+        summary['calibration'] as Map? ?? {},
+      );
+      if (calibration['state'] != 'frozen' &&
+          AccountDataService.instance.busy) {
+        calibration['message'] =
+            AccountDataService.instance.message ??
+            'Restoring uploaded runs before checking calibration.';
+      }
+      final headline = CalibrationHealthPanel(
+        key: ValueKey('${AccountService.instance.userId}:${widget.vehicleId}'),
+        calibration: calibration,
+        days: [
+          for (final d in summary['daily_health'] as List? ?? [])
+            Map<String, dynamic>.from(d as Map),
+        ],
+        now: DateTime.now(),
+      );
       if (saved == 0) {
-        return ListenableBuilder(
-          listenable: AccountDataService.instance,
-          builder: (context, _) => Text(
-            AccountDataService.instance.busy ? 'Restoring your saved drives…' : 'Save a drive to see this car’s sensor history. For a new baseline, keep the adapter connected when you start and stop the drive.',
-          ),
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            headline,
+            const SizedBox(height: 16),
+            ListenableBuilder(
+              listenable: AccountDataService.instance,
+              builder: (context, _) => Text(
+                AccountDataService.instance.busy
+                    ? 'Restoring your saved drives…'
+                    : 'Save a drive to see this car’s sensor history. For a new baseline, keep the adapter connected when you start and stop the drive.',
+              ),
+            ),
+          ],
         );
       }
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          headline,
+          const SizedBox(height: 24),
           Text(
-            version == 0 ? 'Recorded ranges' : 'Personal baseline ready',
+            calibration['state'] == 'frozen'
+                ? 'Personal baseline ranges'
+                : 'Recorded ranges',
             style: theme.textTheme.titleMedium,
           ),
           const SizedBox(height: 4),
@@ -191,9 +264,9 @@ class _VehicleHealthOverviewState extends State<VehicleHealthOverview> {
           const SizedBox(height: 20),
           Text('Recent anomalies', style: theme.textTheme.titleMedium),
           const SizedBox(height: 6),
-          if (version == 0)
+          if (calibration['state'] != 'frozen')
             const Text(
-              'Automatic alerts are pending for this car. You can still review its recorded ranges.',
+              'Calibration is in progress. Daily assessments start with later drives once the reference is set. Earlier findings remain available in diagnostic history.',
             )
           else if (checked == 0)
             const Text(
@@ -213,7 +286,9 @@ class _VehicleHealthOverviewState extends State<VehicleHealthOverview> {
                   Icons.warning_amber_rounded,
                   color: theme.colorScheme.tertiary,
                 ),
-                title: Text('${finding['signal']} Â· ${finding['direction']}'),
+                title: Text(
+                  '${finding['signal']} \u00b7 ${finding['direction']}',
+                ),
                 subtitle: Text(
                   '${_label(finding['context'] as String)}\n'
                   '${DateTime.parse(finding['detected_at'] as String).toLocal().toString().split('.').first}',
