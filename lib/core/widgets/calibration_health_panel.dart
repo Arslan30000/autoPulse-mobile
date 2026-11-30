@@ -1,3 +1,5 @@
+import 'package:autopulse_ai/services/diagnostics/diagnostic_scorer.dart';
+import 'package:autopulse_ai/models/driving_context.dart';
 import 'package:autopulse_ai/core/theme/app_colors.dart';
 import 'package:flutter/material.dart';
 
@@ -27,6 +29,22 @@ class _CalibrationHealthPanelState extends State<CalibrationHealthPanel> {
     if (widget.calibration['state'] != 'frozen') {
       return _CalibrationBanner(calibration: widget.calibration);
     }
+    final scorePid = widget.calibration['score_pid'] as int?;
+    final scoreConditions =
+        (widget.calibration['score_contexts'] as List? ?? [])
+            .cast<String>()
+            .map(
+              (key) => DrivingState.values.byName(key.split(':').first).label,
+            )
+            .toSet()
+            .join(', ');
+    final signal = scorePid == null
+        ? 'airflow'
+        : signalParameter(scorePid).label.toLowerCase();
+    final modeled = (widget.calibration['modeled_pids'] as List? ?? [])
+        .cast<int>()
+        .map((pid) => signalParameter(pid).label)
+        .join(', ');
     final today = _dateKey(widget.now.toLocal());
     final dates = {
       today,
@@ -58,9 +76,20 @@ class _CalibrationHealthPanelState extends State<CalibrationHealthPanel> {
             Text('Daily vehicle health', style: text.titleLarge),
             const SizedBox(height: 4),
             Text(
-              'Baseline consistency',
+              scorePid == null
+                  ? 'Baseline consistency'
+                  : 'Baseline consistency · $signal',
               style: text.bodyMedium?.copyWith(color: AppColors.textSecondary),
             ),
+            if (modeled.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              Text('Learned ranges: $modeled'),
+              if (scoreConditions.isNotEmpty)
+                Text('Score conditions: $scoreConditions'),
+              const Text(
+                'Driving context uses RPM, speed, engine load and throttle.',
+              ),
+            ],
             const SizedBox(height: 16),
             Row(
               children: [
@@ -149,8 +178,8 @@ class _CalibrationHealthPanelState extends State<CalibrationHealthPanel> {
               const SizedBox(height: 6),
               Text(
                 affected > 0
-                    ? '${_duration(affected)} of assessed airflow readings differed persistently. Review the findings below.'
-                    : 'No sustained airflow deviations in the assessed parts of these drives.',
+                    ? '${_duration(affected)} of assessed $signal readings differed persistently. Review the findings below.'
+                    : 'No sustained $signal deviations in the assessed parts of these drives.',
                 textAlign: TextAlign.center,
                 style: text.bodyMedium?.copyWith(
                   color: AppColors.textSecondary,
@@ -211,7 +240,7 @@ class _CalibrationHealthPanelState extends State<CalibrationHealthPanel> {
             ],
             const SizedBox(height: 6),
             Text(
-              'This score tracks airflow consistency against your car’s baseline. It does not measure engine wear or rule out faults.',
+              'This score tracks $signal consistency against your car’s baseline. It does not measure engine wear or rule out faults.',
               style: text.bodySmall?.copyWith(color: AppColors.textSecondary),
             ),
           ],

@@ -22,6 +22,7 @@ Map<String, dynamic> buildDailyHealthEvidence(
   Map models, {
   required DateTime startedAt,
   required DateTime endedAt,
+  int signalPid = 16,
 }) {
   final start = startedAt.microsecondsSinceEpoch;
   final end = endedAt.microsecondsSinceEpoch;
@@ -32,7 +33,7 @@ Map<String, dynamic> buildDailyHealthEvidence(
     ordered,
     models,
     onScored: (window, pid, _) {
-      if (pid == 16) supported.add(window);
+      if (pid == signalPid) supported.add(window);
     },
   );
   final assessed = <_Interval>[];
@@ -49,7 +50,7 @@ Map<String, dynamic> buildDailyHealthEvidence(
   }
   final persistent = <_Interval>[];
   for (final event in report['events'] as List) {
-    if (event['pid'] != 16) continue;
+    if (event['pid'] != signalPid) continue;
     final from = DateTime.parse(event['started_at'] as String)
         .microsecondsSinceEpoch;
     final last = DateTime.parse(event['ended_at'] as String)
@@ -59,7 +60,7 @@ Map<String, dynamic> buildDailyHealthEvidence(
   final mergedAssessed = _intersect(assessed, total);
   return {
     'schema': 1,
-    'signal_pid': 16,
+    'signal_pid': signalPid,
     'total_intervals': _serialize(total),
     'assessed_intervals': _serialize(mergedAssessed),
     'event_intervals': _serialize(_intersect(persistent, mergedAssessed)),
@@ -105,7 +106,7 @@ List<Map<String, dynamic>> summarizeDailyHealth(
     final evidence = report['daily_health'];
     if (evidence is! Map ||
         evidence['schema'] != 1 ||
-        evidence['signal_pid'] != 16) {
+        !diagnosticSignals.containsKey(evidence['signal_pid'])) {
       continue;
     }
     final session = report['session'];

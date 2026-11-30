@@ -73,6 +73,7 @@ Map<String, dynamic> emptyCalibration() => {
         });
   if (runs.isEmpty) return (emptyCalibration(), null);
   final version = runs.first['context_model'];
+  final adaptive = runs.first['adaptive_signals'] == true;
   runs.removeWhere((run) => run['context_model'] != version);
   final days = <String>[];
   final usable = <String, List<DiagnosticWindow>>{};
@@ -88,9 +89,18 @@ Map<String, dynamic> emptyCalibration() => {
     }
     final rows = decodeCalibrationWindows(run['windows'] as List);
     final supported = rows
-        .where((w) => w.context != null && w.values.containsKey(16))
+        .where(
+          (w) =>
+              w.context != null &&
+              (adaptive ? w.values.isNotEmpty : w.values.containsKey(16)),
+        )
         .toList();
-    if (rows.isEmpty || supported.length / rows.length < calibrationCoverage) {
+    // Sparse imports contribute only usable windows. Unsupported intervals
+    // still count against daily score coverage when the drive is assessed.
+    if (rows.isEmpty ||
+        (adaptive
+            ? supported.length < 30
+            : supported.length / rows.length < calibrationCoverage)) {
       continue;
     }
     intervals.add((start, end));
@@ -137,11 +147,26 @@ Map<String, dynamic> emptyCalibration() => {
     }
     if (groups.isNotEmpty) checkedModels[entry.key] = groups;
   }
-  final maf = checkedModels['16'] as Map? ?? {};
-  final covered = checking
-      .where((w) => maf.containsKey(diagnosticGroup(w.context!, 16)))
+  var primary = 16;
+  int countCoverage(int pid) => checking
+      .where(
+        (w) =>
+            (!adaptive || w.values.containsKey(pid)) &&
+            ((checkedModels['$pid'] as Map?)?.containsKey(
+                  diagnosticGroup(w.context!, pid),
+                ) ??
+                false),
+      )
       .length;
+  if (adaptive) {
+    for (final pid in checkedModels.keys.map(int.parse)) {
+      if (countCoverage(pid) > countCoverage(primary)) primary = pid;
+    }
+  }
+  final primaryModels = checkedModels['$primary'] as Map? ?? {};
+  final covered = countCoverage(primary);
   final coverage = checking.isEmpty ? 0.0 : covered / checking.length;
+  final requiredCoverage = adaptive ? .60 : calibrationCoverage;
   final idle = fitting.any((w) => w.context!.startsWith('idling:'));
   final moving = fitting.any(
     (w) =>
@@ -154,8 +179,8 @@ Map<String, dynamic> emptyCalibration() => {
       seconds >= calibrationUsableSeconds &&
       idle &&
       moving &&
-      maf.isNotEmpty &&
-      coverage >= calibrationCoverage;
+      primaryModels.isNotEmpty &&
+      coverage >= requiredCoverage;
   final progress = ready
       ? 100
       : math.min(
@@ -163,7 +188,7 @@ Map<String, dynamic> emptyCalibration() => {
           (60 * (seconds / calibrationUsableSeconds).clamp(0, 1) +
                   20 * (days.length / 2).clamp(0, 1) +
                   10 * (checking.isNotEmpty ? 1 : 0) +
-                  10 * (coverage / calibrationCoverage).clamp(0, 1))
+                  10 * (coverage / requiredCoverage).clamp(0, 1))
               .floor(),
         );
   final state = {
@@ -173,7 +198,10 @@ Map<String, dynamic> emptyCalibration() => {
     'qualified_drives': usable.length,
     'fitting_days': math.min(2, days.length),
     'calibration_days': math.max(0, days.length - 2),
-    'supported_contexts': maf.length,
+    'supported_contexts': primaryModels.length,
+    if (adaptive && primaryModels.isNotEmpty) 'score_pid': primary,
+    if (adaptive) 'modeled_pids': checkedModels.keys.map(int.parse).toList(),
+    if (adaptive) 'score_contexts': primaryModels.keys.toList(),
     'usable_seconds': seconds.floor(),
     'checking_coverage': coverage,
     'context_model': version,
@@ -192,7 +220,9 @@ Map<String, dynamic> emptyCalibration() => {
     'message': ready
         ? 'Reference set. Later drives are checked without further training.'
         : seconds < calibrationUsableSeconds
-        ? 'Collect at least 30 minutes of usable airflow data across normal drives. This is a minimum collection gate, not a guarantee of accuracy.'
+        ? (adaptive
+              ? 'Collect at least 30 minutes of usable sensor data across normal drives.'
+              : 'Collect at least 30 minutes of usable airflow data across normal drives. This is a minimum collection gate, not a guarantee of accuracy.')
         : days.length < 3
         ? 'Record on another day. Two days build the reference; a later day checks it.'
         : !idle || !moving

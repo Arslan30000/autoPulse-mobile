@@ -562,18 +562,19 @@ class SqliteObdRecordingRepository implements RecordingStore {
       AND r.id <= s.uploaded_sample_id) AS uploaded_sample_count FROM sessions s''';
 
   /// Restore only complete uploads, atomically, without replacing local runs.
-  Future<void> importCloud(
+  Future<int> importCloud(
     Map<String, dynamic> session,
     Vehicle vehicle,
     List<Map<String, dynamic>> rows,
-    String owner,
-  ) async {
+    String owner, {
+    bool pendingCsv = false,
+  }) async {
     if (_owner() != owner ||
         session['owner_id'] != owner ||
         vehicle.ownerId != owner) {
       throw StateError('Account changed during restore.');
     }
-    if (session['uploaded_at'] == null ||
+    if ((!pendingCsv && session['uploaded_at'] == null) ||
         rows.length != session['sample_count'] ||
         rows.any(
           (r) => r['owner_id'] != owner || r['session_id'] != session['id'],
@@ -585,30 +586,32 @@ class SqliteObdRecordingRepository implements RecordingStore {
     final orderedRows = List<Map<String, dynamic>>.of(
       rows,
     )..sort((a, b) => (a['sample_id'] as num).compareTo(b['sample_id'] as num));
-    await (await database).transaction((tx) async {
+    return (await database).transaction((tx) async {
       if (_owner() != owner) {
         throw StateError('Account changed during restore.');
       }
+      final vehicleId = vehicle.id;
       final existing = await tx.query(
         'sessions',
         where: 'cloud_id = ?',
         whereArgs: [session['id']],
       );
       if (existing.isNotEmpty) {
-        if (existing.single['owner_id'] != owner) {
+        if (existing.single['owner_id'] != owner ||
+            (pendingCsv && existing.single['vehicle_id'] != vehicleId)) {
           throw StateError('Recording belongs to another account.');
         }
-        return;
+        return existing.single['id'] as int;
       }
       await tx.insert('local_vehicles', {
-        'id': vehicle.id,
+        'id': vehicleId,
         'source_id': vehicle.id,
         'owner_id': owner,
       }, conflictAlgorithm: ConflictAlgorithm.ignore);
       final localVehicle = await tx.query(
         'local_vehicles',
         where: 'id = ? AND owner_id = ?',
-        whereArgs: [vehicle.id, owner],
+        whereArgs: [vehicleId, owner],
       );
       if (localVehicle.isEmpty) {
         throw StateError('Vehicle identity belongs to another account.');
@@ -616,7 +619,7 @@ class SqliteObdRecordingRepository implements RecordingStore {
       final id = await tx.insert('sessions', {
         'cloud_id': session['id'],
         'owner_id': owner,
-        'vehicle_id': vehicle.id,
+        'vehicle_id': vehicleId,
         'vehicle_name': session['vehicle_name'],
         'vehicle_make': vehicle.make,
         'vehicle_model': vehicle.model,
@@ -625,7 +628,7 @@ class SqliteObdRecordingRepository implements RecordingStore {
         'adapter_name': session['adapter_name'],
         'started_at': session['started_at'],
         'ended_at': session['ended_at'],
-        'sync_state': 'synced',
+        'sync_state': pendingCsv ? 'pending' : 'synced',
       });
       var batch = tx.batch();
       for (var i = 0; i < orderedRows.length; i++) {
@@ -653,13 +656,14 @@ class SqliteObdRecordingRepository implements RecordingStore {
       );
       await tx.update(
         'sessions',
-        {'uploaded_sample_id': last.single['last_id'] ?? 0},
+        {'uploaded_sample_id': pendingCsv ? 0 : last.single['last_id'] ?? 0},
         where: 'id = ?',
         whereArgs: [id],
       );
       if (_owner() != owner) {
         throw StateError('Account changed during restore.');
       }
+      return id;
     });
   }
 

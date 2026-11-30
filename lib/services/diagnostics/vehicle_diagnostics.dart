@@ -305,7 +305,13 @@ class VehicleDiagnostics extends ChangeNotifier {
     final previous = cached.isEmpty
         ? null
         : jsonDecode(cached.single['payload'] as String) as Map;
-    if (previous?['calibration_schema'] == 2 &&
+    final vehicle = run.vehicle;
+    final isYaris =
+        vehicle?.make.toLowerCase() == 'toyota' &&
+        vehicle!.model.toLowerCase().contains('yaris');
+    final adaptive = !isYaris && (!frozen || calibration['score_pid'] != null);
+    final cacheSchema = adaptive ? 3 : 2;
+    if (previous?['calibration_schema'] == cacheSchema &&
         previous?['vehicle_key'] == key &&
         previous?['restore_deferred'] != true &&
         (frozen
@@ -339,21 +345,21 @@ class VehicleDiagnostics extends ChangeNotifier {
       samples.addAll(page.map((recorded) => recorded.sample));
       cursor = page.last.id;
     }
-    final vehicle = run.vehicle;
-    final isYaris =
-        vehicle?.make.toLowerCase() == 'toyota' &&
-        vehicle!.model.toLowerCase().contains('yaris');
     final evaluator =
         contextOverride ??
         (isYaris ? await _evaluator : const RulesContextEvaluator());
     // Keep parsing, feature replay and fitting off the Flutter UI isolate.
     final timer = Stopwatch()..start();
+    final contextVersion = adaptive
+        ? '${evaluator.version}-sparse-v1'
+        : evaluator.version;
     final compatible =
-        !frozen || calibration['context_model'] == evaluator.version;
+        !frozen || calibration['context_model'] == contextVersion;
     final analysis = await compute(_runDiagnostics, (
       samples,
       evaluator,
       compatible && !wasReference ? models : <String, dynamic>{},
+      adaptive,
     ));
     timer.stop();
     if (kDebugMode) {
@@ -401,8 +407,9 @@ class VehicleDiagnostics extends ChangeNotifier {
         'ended_at': last.toUtc().toIso8601String(),
         'day':
             '${day.year}-${day.month.toString().padLeft(2, '0')}-${day.day.toString().padLeft(2, '0')}',
-        'context_model': evaluator.version,
+        'context_model': contextVersion,
         'windows': encodeCalibrationWindows(windows),
+        'adaptive_signals': adaptive,
       };
       final sources = await db.query(
         'diagnostic_calibration_runs',
@@ -418,7 +425,10 @@ class VehicleDiagnostics extends ChangeNotifier {
                 !uploadedHistory || historyPrefix!.contains(run['cloud_id']),
           );
       final result = await compute(_calibrate, (
-        [...candidates, contribution],
+        [
+          ...candidates.where((run) => run['context_model'] == contextVersion),
+          contribution,
+        ],
         now,
       ));
       calibration = result.$1;
@@ -487,7 +497,7 @@ class VehicleDiagnostics extends ChangeNotifier {
         '$id',
       ),
       'reference_version': nextVersion,
-      'calibration_schema': 2,
+      'calibration_schema': cacheSchema,
       'uploaded_history': uploadedHistory,
       'restore_deferred': deferred,
       'calibration_phase': frozen && compatible ? 'frozen' : 'collecting',
@@ -503,9 +513,10 @@ class VehicleDiagnostics extends ChangeNotifier {
           models,
           startedAt: samples.first.receivedAt,
           endedAt: samples.last.receivedAt,
+          signalPid: calibration['score_pid'] as int? ?? 16,
         ),
       'range_schema': 1,
-      'context_model': evaluator.version,
+      'context_model': contextVersion,
       'status': events.isNotEmpty
           ? 'Needs review'
           : hasCoverage
@@ -667,9 +678,9 @@ class VehicleDiagnostics extends ChangeNotifier {
 }
 
 (Map<String, dynamic>, List<DiagnosticWindow>) _runDiagnostics(
-  (List<ObdSample>, ContextEvaluator, Map<String, dynamic>) input,
+  (List<ObdSample>, ContextEvaluator, Map<String, dynamic>, bool) input,
 ) {
-  final windows = diagnosticWindows(input.$1, input.$2);
+  final windows = diagnosticWindows(input.$1, input.$2, sparse: input.$4);
   return (scoreDiagnosticWindows(windows, input.$3), windows);
 }
 

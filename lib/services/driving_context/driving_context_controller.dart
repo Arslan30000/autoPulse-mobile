@@ -7,10 +7,11 @@ import 'context_features.dart';
 
 /// Receives only accepted OBD attempts. A UI timer may expire data, never confirm it.
 class DrivingContextController extends ChangeNotifier {
-  DrivingContextController({ContextEvaluator? evaluator})
-    : _evaluator = evaluator ?? const RulesContextEvaluator();
+  DrivingContextController({ContextEvaluator? evaluator, bool sparse = false})
+    : _evaluator = evaluator ?? const RulesContextEvaluator(),
+      _buffer = ContextFeatureBuffer(sparse: sparse);
   ContextEvaluator _evaluator;
-  final _buffer = ContextFeatureBuffer();
+  final ContextFeatureBuffer _buffer;
   var _current = const DrivingContextSnapshot(state: DrivingState.disconnected);
   ContextNotice? _notice;
   DrivingContextSnapshot get current => _current;

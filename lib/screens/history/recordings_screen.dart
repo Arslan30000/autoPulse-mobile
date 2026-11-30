@@ -18,6 +18,9 @@ import 'package:autopulse_ai/services/recording_analysis.dart';
 import 'package:autopulse_ai/services/recording_sync_service.dart';
 import 'package:autopulse_ai/screens/auth/login_screen.dart';
 import 'package:autopulse_ai/services/account_data_service.dart';
+import 'package:autopulse_ai/services/obd/obd_controller.dart';
+import 'package:autopulse_ai/services/recording_csv_import.dart';
+import 'package:file_selector/file_selector.dart';
 
 String _syncLabel(RecordingSyncState state) => switch (state) {
   RecordingSyncState.local => 'Saved on phone',
@@ -55,6 +58,7 @@ class _RecordingsScreenState extends State<RecordingsScreen> {
   bool _loading = false;
   bool _more = true;
   bool _refreshingCloud = false;
+  bool _importingCsv = false;
   bool _reloadRequested = false;
   int _restoredRunsSeen = AccountDataService.instance.restoredRuns;
   String? _error;
@@ -169,6 +173,140 @@ class _RecordingsScreenState extends State<RecordingsScreen> {
     await _load();
   }
 
+  Future<void> _importCsv() async {
+    final store = widget.store;
+    final sync = widget.sync;
+    if (_importingCsv ||
+        store is! SqliteObdRecordingRepository ||
+        sync == null) {
+      return;
+    }
+    final owner = AccountService.instance.userId;
+    final vehicle = ObdController.instance.vehicle;
+    final messenger = ScaffoldMessenger.of(context);
+    if (owner == null || vehicle.id == null || vehicle.ownerId != owner) {
+      messenger.showSnackBar(
+        const SnackBar(
+          content: Text('Sign in and select a car to import CSVs.'),
+        ),
+      );
+      return;
+    }
+    setState(() => _importingCsv = true);
+    try {
+      final files = await openFiles(
+        acceptedTypeGroups: const [
+          XTypeGroup(
+            label: 'CSV recordings',
+            extensions: ['csv'],
+            mimeTypes: ['text/csv'],
+            uniformTypeIdentifiers: ['public.comma-separated-values-text'],
+          ),
+        ],
+      );
+      if (!mounted || files.isEmpty) return;
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: Text('Import to ${vehicle.displayName}?'),
+          content: Text(
+            'Add ${files.length} CSV file(s) to this car and back them up to your account.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('Import'),
+            ),
+          ],
+        ),
+      );
+      if (confirmed != true) return;
+      final ids = <int>{};
+      final errors = <String>[];
+      for (final file in files) {
+        if (AccountService.instance.userId != owner) return;
+        try {
+          if (!file.name.toLowerCase().endsWith('.csv')) {
+            throw const FormatException('Choose a .csv file.');
+          }
+          if (await file.length() > recordingCsvMaxBytes) {
+            throw const FormatException('Choose a CSV no larger than 20 MB.');
+          }
+          final id = await importRecordingCsv(
+            store,
+            await file.readAsBytes(),
+            vehicle,
+            owner,
+          );
+          ids.add(id);
+          unawaited(VehicleDiagnostics.instance?.evaluate(id));
+        } on FormatException catch (error) {
+          errors.add('${file.name}: ${error.message}');
+        } catch (_) {
+          errors.add('${file.name}: Could not save this recording.');
+        }
+      }
+      if (mounted) await _load();
+      var uploaded = 0;
+      for (final id in ids) {
+        if (AccountService.instance.userId != owner) return;
+        try {
+          if (sync.cloud.ownerId == owner) await sync.upload(id);
+          if ((await store.recording(id)).syncState ==
+              RecordingSyncState.synced) {
+            uploaded++;
+          }
+        } catch (_) {
+          // The local import is already committed and can be retried.
+        }
+      }
+      if (!mounted || AccountService.instance.userId != owner) return;
+      await _load();
+      if (!mounted) return;
+      if (errors.isEmpty) {
+        messenger.showSnackBar(
+          SnackBar(
+            content: Text(
+              '$uploaded uploaded · ${ids.length - uploaded} saved on phone for sync',
+            ),
+          ),
+        );
+      } else {
+        await showDialog<void>(
+          context: context,
+          builder: (context) => AlertDialog(
+            title: const Text('CSV import results'),
+            content: SingleChildScrollView(
+              child: Text(
+                '$uploaded uploaded · ${ids.length - uploaded} saved on phone for sync\n\n${errors.join('\n')}',
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context),
+                child: const Text('Done'),
+              ),
+            ],
+          ),
+        );
+      }
+    } catch (_) {
+      if (mounted) {
+        messenger.showSnackBar(
+          const SnackBar(
+            content: Text('Could not open the selected CSV files.'),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _importingCsv = false);
+    }
+  }
+
   void _changeSort({RecordingSortField? sortBy, bool? ascending}) {
     setState(() {
       _sortBy = sortBy ?? _sortBy;
@@ -212,6 +350,14 @@ class _RecordingsScreenState extends State<RecordingsScreen> {
         child: ListView(
           padding: const EdgeInsets.all(16),
           children: [
+            if (sync != null && widget.store is SqliteObdRecordingRepository)
+              OutlinedButton.icon(
+                onPressed: _importingCsv ? null : _importCsv,
+                icon: const Icon(Icons.file_upload_outlined),
+                label: Text(
+                  _importingCsv ? 'Importing CSVs…' : 'Import CSV recordings',
+                ),
+              ),
             Text(
               'Sort saved runs',
               style: Theme.of(context).textTheme.titleMedium,

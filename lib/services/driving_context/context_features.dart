@@ -27,6 +27,9 @@ class ContextFeatures {
 
 /// Causal, bounded buffer. Latest failed attempts invalidate an older good value.
 class ContextFeatureBuffer {
+  ContextFeatureBuffer({this.sparse = false});
+  final bool sparse;
+  Duration get horizon => Duration(seconds: sparse ? 18 : 5);
   static const core = [
     ObdParameter.speed,
     ObdParameter.rpm,
@@ -48,7 +51,7 @@ class ContextFeatureBuffer {
     _latest[sample.parameter] = sample;
     final history = _history.putIfAbsent(sample.parameter, () => []);
     history.add(sample);
-    final start = sample.receivedAt.subtract(const Duration(seconds: 5));
+    final start = sample.receivedAt.subtract(horizon);
     history.removeWhere((s) => s.receivedAt.isBefore(start));
     // A malformed/high-rate source cannot grow the buffer without bound.
     if (history.length > 100) history.removeRange(0, history.length - 100);
@@ -73,14 +76,18 @@ class ContextFeatureBuffer {
       final age = s == null
           ? null
           : now.difference(s.receivedAt).inMicroseconds / 1e6;
-      final limit = p == ObdParameter.speed || p == ObdParameter.rpm ? 3 : 5;
+      final limit = sparse
+          ? 7
+          : p == ObdParameter.speed || p == ObdParameter.rpm
+          ? 3
+          : 5;
       if (s == null || !valid(s) || age! < 0 || age > limit) return null;
     }
     List<ObdSample> recent(ObdParameter p) => (_history[p] ?? [])
         .where(
           (s) =>
               !s.receivedAt.isAfter(now) &&
-              now.difference(s.receivedAt) <= const Duration(seconds: 5),
+              now.difference(s.receivedAt) <= horizon,
         )
         .toList();
     final speeds = recent(ObdParameter.speed);
@@ -88,7 +95,7 @@ class ContextFeatureBuffer {
     if (speeds.length < 3 || speeds.any((s) => !valid(s))) return null;
     for (var i = 1; i < speeds.length; i++) {
       if (speeds[i].receivedAt.difference(speeds[i - 1].receivedAt) >
-          const Duration(seconds: 3)) {
+          Duration(seconds: sparse ? 8 : 3)) {
         return null;
       }
     }

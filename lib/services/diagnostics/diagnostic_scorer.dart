@@ -35,8 +35,9 @@ class DiagnosticWindow {
 
 List<DiagnosticWindow> diagnosticWindows(
   List<ObdSample> input,
-  ContextEvaluator evaluator,
-) {
+  ContextEvaluator evaluator, {
+  bool sparse = false,
+}) {
   if (input.isEmpty) return [];
   // Preserve acquisition order when timestamps tie.
   final samples = input.indexed.toList()
@@ -44,9 +45,11 @@ List<DiagnosticWindow> diagnosticWindows(
       final order = a.$2.receivedAt.compareTo(b.$2.receivedAt);
       return order == 0 ? a.$1.compareTo(b.$1) : order;
     });
-  final controller = DrivingContextController(evaluator: evaluator)
-    ..reset(connected: true);
-  final buffer = ContextFeatureBuffer();
+  final controller = DrivingContextController(
+    evaluator: evaluator,
+    sparse: sparse,
+  )..reset(connected: true);
+  final buffer = ContextFeatureBuffer(sparse: sparse);
   final latest = <int, ObdSample>{};
   final origin = samples.first.$2.receivedAt.toUtc();
   final end = samples.last.$2.receivedAt.toUtc();

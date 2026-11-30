@@ -28,6 +28,8 @@ dependencies:
   firebase_core: ^5.1.0
   firebase_auth: ^7.0.1
   crypto: ^3.0.8
+  file_selector: ^1.1.0
+  csv: 6.0.0
 
 dev_dependencies:
   flutter_test:
