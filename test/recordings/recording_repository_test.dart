@@ -4,6 +4,7 @@ import 'package:path/path.dart' as path;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:autopulse_ai/models/obd.dart';
+import 'package:autopulse_ai/models/vehicle.dart';
 import 'package:autopulse_ai/repositories/obd_recording_repository.dart';
 
 import 'fixtures.dart';
@@ -19,6 +20,29 @@ void main() {
     ),
   );
   tearDown(() => store.close());
+
+  test(
+    'same-name car profiles show their own completed drive counts',
+    () async {
+      const original = Vehicle(
+        id: 'original',
+        make: 'Toyota',
+        model: 'Yaris',
+        year: 2020,
+      );
+      final newer = original.copyWith(id: 'newer');
+      for (var i = 0; i < 21; i++) {
+        await store.finish(await store.start(original, fixtureDevice));
+      }
+      await store.finish(await store.start(newer, fixtureDevice));
+      await store.start(newer, fixtureDevice);
+      expect(await store.completedDriveCounts(null), {
+        'original': 21,
+        'newer': 1,
+      });
+      expect(await store.completedDriveCounts('another-owner'), isEmpty);
+    },
+  );
 
   test(
     '20136 interleaved PID readings paginate into 5034 complete RPM readings',

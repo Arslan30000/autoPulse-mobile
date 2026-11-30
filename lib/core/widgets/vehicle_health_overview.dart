@@ -1,4 +1,5 @@
-import 'package:autopulse_ai/models/driving_context.dart';
+import 'package:autopulse_ai/core/widgets/saved_diagnostic_panel.dart';
+import 'package:autopulse_ai/core/widgets/diagnostic_range_chart.dart';
 import 'package:autopulse_ai/services/account_data_service.dart';
 import 'package:autopulse_ai/navigation/app_router.dart';
 import 'package:autopulse_ai/services/diagnostics/vehicle_diagnostics.dart';
@@ -21,7 +22,7 @@ class _VehicleHealthOverviewState extends State<VehicleHealthOverview>
     with WidgetsBindingObserver {
   final _service = VehicleDiagnostics.instance;
   Future<Map<String, dynamic>?>? _summary;
-  String? _condition;
+  int? _chartRunId;
   Timer? _dayTimer;
   StreamSubscription<void>? _account;
 
@@ -40,7 +41,7 @@ class _VehicleHealthOverviewState extends State<VehicleHealthOverview>
   void didUpdateWidget(VehicleHealthOverview oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.vehicleId != widget.vehicleId) {
-      _condition = null;
+      _chartRunId = null;
       _summary = _service?.healthSummary(widget.vehicleId);
     }
   }
@@ -82,23 +83,12 @@ class _VehicleHealthOverviewState extends State<VehicleHealthOverview>
   }
 
   void _syncChanged() {
-    if (mounted) setState(() {});
+    if (!AccountDataService.instance.busy) {
+      _reload();
+    } else if (mounted) {
+      setState(() {});
+    }
   }
-
-  String _label(String condition) {
-    if (condition == 'all') return 'Context unavailable';
-    final parts = condition.split(':');
-    return [
-      DrivingState.values.byName(parts.first).label,
-      if (parts.contains('demand')) 'High demand',
-      if (parts.contains('initial')) 'Early drive',
-      if (parts.contains('later')) 'Later drive',
-    ].join(' \u00b7 ');
-  }
-
-  String _range(Map signal, String unit) =>
-      '${(signal['low'] as num).toStringAsFixed(1)}\u2013'
-      '${(signal['high'] as num).toStringAsFixed(1)} $unit';
 
   Future<void> _openFinding(int id) async {
     final run = await _service?.visibleRecording(id);
@@ -130,24 +120,23 @@ class _VehicleHealthOverviewState extends State<VehicleHealthOverview>
           'Select a car and save or restore a drive to see its sensor ranges.',
         );
       }
-      final contexts = summary['contexts'] as Map;
-      final options = contexts.keys.cast<String>().toList()
-        ..sort(
-          (a, b) => a == 'all'
-              ? 1
-              : b == 'all'
-              ? -1
-              : a.compareTo(b),
-        );
-      final selected = options.contains(_condition)
-          ? _condition
-          : options.firstOrNull;
-      final signals = (contexts[selected] as Map?)?.values ?? const [];
-      final version = summary['reference_version'] as int;
       final checked = summary['checked'] as int;
       final findings = summary['findings'] as List;
       final saved = summary['saved'] as int;
       final analyzed = summary['analyzed'] as int;
+      final drives =
+          summary['analyzed_drives'] as List<({int id, String startedAt})>;
+      final chartId = drives.any((drive) => drive.id == _chartRunId)
+          ? _chartRunId
+          : drives.firstOrNull?.id;
+      final localizations = MaterialLocalizations.of(context);
+      String driveLabel(String timestamp) {
+        final at = DateTime.parse(timestamp).toLocal();
+        final date = localizations.formatMediumDate(at);
+        final time = localizations.formatTimeOfDay(TimeOfDay.fromDateTime(at));
+        return '$date · $time';
+      }
+
       final calibration = Map<String, dynamic>.from(
         summary['calibration'] as Map? ?? {},
       );
@@ -188,78 +177,44 @@ class _VehicleHealthOverviewState extends State<VehicleHealthOverview>
         children: [
           headline,
           const SizedBox(height: 24),
-          Text(
-            calibration['state'] == 'frozen'
-                ? 'Personal baseline ranges'
-                : 'Recorded ranges',
-            style: theme.textTheme.titleMedium,
-          ),
+          Text('Diagnostic graph', style: theme.textTheme.titleMedium),
           const SizedBox(height: 4),
           Text(
             analyzed == saved
                 ? '$saved saved drives'
                 : 'Preparing $analyzed of $saved drives',
           ),
-          if (selected != null) ...[
-            const SizedBox(height: 12),
-            DropdownButton<String>(
-              isExpanded: true,
-              value: selected,
-              items: [
-                for (final option in options)
-                  DropdownMenuItem(
-                    value: option,
-                    child: Text(
-                      _label(option),
-                      overflow: TextOverflow.ellipsis,
+          if (chartId case final int sessionId) ...[
+            if (drives.length > 1)
+              DropdownButtonFormField<int>(
+                key: ValueKey((
+                  'diagnostic-drive',
+                  widget.vehicleId,
+                  sessionId,
+                )),
+                initialValue: sessionId,
+                isExpanded: true,
+                decoration: const InputDecoration(labelText: 'Saved drive'),
+                items: [
+                  for (final drive in drives)
+                    DropdownMenuItem(
+                      value: drive.id,
+                      child: Text(driveLabel(drive.startedAt)),
                     ),
-                  ),
-              ],
-              onChanged: (value) => setState(() => _condition = value),
-            ),
-            for (final item in signals)
-              Builder(
-                builder: (context) {
-                  final signal = item as Map;
-                  final unit = signal['unit'] == 'C'
-                      ? '°C'
-                      : signal['unit'] as String? ?? '';
-                  final band =
-                      (signal['example_band'] ?? signal['expected']) as Map?;
-                  final observed = signal['low'] == null
-                      ? null
-                      : _range(signal, unit);
-                  return ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    dense: true,
-                    title: Text(signal['name'] as String),
-                    subtitle: Text(
-                      band == null
-                          ? observed ?? 'Range unavailable'
-                          : 'Expected: ${_range(band, unit)}',
-                    ),
-                  );
-                },
+                ],
+                onChanged: (id) => setState(() => _chartRunId = id),
               ),
-            ExpansionTile(
-              tilePadding: EdgeInsets.zero,
-              title: const Text('About these ranges'),
-              children: [
-                const ListTile(
-                  title: Text(
-                    'Recorded ranges combine the middle readings from comparable drives. Expected ranges come from your personal model once it is available.',
-                  ),
-                ),
-                if (version > 0)
-                  ListTile(
-                    title: Text('$checked drives checked · Model v$version'),
-                  ),
-              ],
+            SavedDiagnosticPanel(
+              key: ValueKey(sessionId),
+              sessionId: sessionId,
+              chartOnly: true,
             ),
           ] else
             const Padding(
               padding: EdgeInsets.symmetric(vertical: 12),
-              child: Text('Ranges appear after a saved drive is analyzed.'),
+              child: Text(
+                'A diagnostic graph appears after a saved drive is analyzed.',
+              ),
             ),
           const SizedBox(height: 20),
           Text('Recent anomalies', style: theme.textTheme.titleMedium),
@@ -290,7 +245,7 @@ class _VehicleHealthOverviewState extends State<VehicleHealthOverview>
                   '${finding['signal']} \u00b7 ${finding['direction']}',
                 ),
                 subtitle: Text(
-                  '${_label(finding['context'] as String)}\n'
+                  '${diagnosticConditionLabel(finding['context'] as String)}\n'
                   '${DateTime.parse(finding['detected_at'] as String).toLocal().toString().split('.').first}',
                 ),
                 trailing: const Icon(Icons.chevron_right),

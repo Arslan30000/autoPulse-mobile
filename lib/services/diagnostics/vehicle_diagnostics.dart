@@ -95,13 +95,13 @@ class VehicleDiagnostics extends ChangeNotifier {
 
   Future<void> completeCloudHistory(
     String owner,
-    List<Map<String, dynamic>> manifest,
-  ) {
+    List<Map<String, dynamic>> manifest, {
+    void Function(int completed, int total)? onProgress,
+  }) {
     return _queue = _queue.then((_) async {
       try {
         if (_owner() != owner) return;
-        // Validate the entire restored set before accepting historical evidence.
-        // IDs, owner, car, row count and completed upload must all agree.
+        // Every drive must match its own completed cloud record before use.
         final ordered = [...manifest]
           ..sort((a, b) {
             final order = DateTime.parse(a['started_at'] as String)
@@ -110,7 +110,8 @@ class VehicleDiagnostics extends ChangeNotifier {
                 ? (a['id'] as String).compareTo(b['id'] as String)
                 : order;
           });
-        final ids = <(int, String)>[];
+        final idsByVehicle = <String, List<(int, String)>>{};
+        var incomplete = false;
         final seen = <String>{};
         final db = await store.database;
         for (final remote in ordered) {
@@ -126,6 +127,7 @@ class VehicleDiagnostics extends ChangeNotifier {
           if (!seen.add(cloudId)) {
             throw StateError('Duplicate cloud history identity.');
           }
+          final vehicleId = remote['vehicle_id'] as String;
           final rows = await db.rawQuery(
             '''
             SELECT s.id, v.source_id FROM sessions s
@@ -136,35 +138,56 @@ class VehicleDiagnostics extends ChangeNotifier {
           );
           if (rows.length != 1 ||
               rows.single['source_id'] != remote['vehicle_id']) {
-            throw StateError(
-              'Cloud history has not finished restoring for this car.',
-            );
+            incomplete = true;
+            continue;
           }
           final run = await store.recording(rows.single['id'] as int);
           if (run.endedAt == null ||
-              run.syncState != RecordingSyncState.synced ||
               run.sampleCount != (remote['sample_count'] as num).toInt() ||
               run.startedAt.toUtc() !=
                   DateTime.parse(remote['started_at'] as String).toUtc() ||
               run.endedAt!.toUtc() !=
                   DateTime.parse(remote['ended_at'] as String).toUtc()) {
-            throw StateError('Cloud history is incomplete or inconsistent.');
+            incomplete = true;
+            continue;
           }
-          ids.add((run.id, cloudId));
+          // The completed cloud entry and matching immutable local recording
+          // also cover an upload whose final phone acknowledgment was interrupted.
+          if (run.syncState != RecordingSyncState.synced) {
+            if (_owner() != owner) return;
+            await store.setSyncState(run.id, owner, RecordingSyncState.synced);
+          }
+          (idsByVehicle[vehicleId] ??= []).add((run.id, cloudId));
         }
-        final prefix = <String>{};
-        for (final (id, cloudId) in ids) {
-          if (_owner() != owner) return;
-          prefix.add(cloudId);
-          await _evaluate(
-            id,
-            owner,
-            uploadedHistory: true,
-            historyPrefix: prefix,
-          );
-          notifyListeners();
+        final total = idsByVehicle.values.fold(0, (n, ids) => n + ids.length);
+        var completed = 0;
+        onProgress?.call(completed, total);
+        for (final entry in idsByVehicle.entries) {
+          final prefix = <String>{};
+          for (final (id, cloudId) in entry.value) {
+            if (_owner() != owner) return;
+            prefix.add(cloudId);
+            try {
+              await _evaluate(
+                id,
+                owner,
+                uploadedHistory: true,
+                historyPrefix: prefix,
+              );
+            } catch (e) {
+              incomplete = true;
+              prefix.remove(cloudId);
+              debugPrint('Saved drive replay failed: ${e.runtimeType}');
+            }
+            if (_owner() != owner) return;
+            onProgress?.call(++completed, total);
+          }
         }
-        if (_owner() == owner) error = null;
+        if (_owner() == owner) {
+          error = incomplete
+              ? 'Some uploaded drives could not be prepared. Retry account sync to finish restoring them.'
+              : null;
+        }
       } catch (e) {
         error = 'Uploaded history could not be calibrated. Retry account sync; saved readings are safe.';
         debugPrint('Cloud baseline preparation failed: ${e.runtimeType}');
@@ -276,6 +299,12 @@ class VehicleDiagnostics extends ChangeNotifier {
     final db = await store.database;
     final run = await store.recording(id);
     if (!_visible(run, owner) || run.endedAt == null) return;
+    if (!uploadedHistory &&
+        owner != null &&
+        _restoringOwner == owner &&
+        run.syncState == RecordingSyncState.synced) {
+      return;
+    }
     final key = _referenceKey(run);
     final calibrationRows = await db.query(
       'diagnostic_calibrations',
@@ -311,6 +340,12 @@ class VehicleDiagnostics extends ChangeNotifier {
         vehicle!.model.toLowerCase().contains('yaris');
     final adaptive = !isYaris && (!frozen || calibration['score_pid'] != null);
     final cacheSchema = adaptive ? 3 : 2;
+    // A late restore of an older drive changes the input to later calibration.
+    final historyKey = historyPrefix == null
+        ? null
+        : sha256
+              .convert(utf8.encode(jsonEncode(historyPrefix.toList())))
+              .toString();
     if (previous?['calibration_schema'] == cacheSchema &&
         previous?['vehicle_key'] == key &&
         previous?['restore_deferred'] != true &&
@@ -318,10 +353,9 @@ class VehicleDiagnostics extends ChangeNotifier {
             ? wasReference ||
                   (previous?['calibration_phase'] == 'frozen' &&
                       previous?['reference_version'] == version)
-            : (wasReference &&
-                      (!uploadedHistory ||
-                          previous?['uploaded_history'] == true)) ||
-                  previous?['uploaded_history'] == uploadedHistory)) {
+            : !uploadedHistory ||
+                  (previous?['uploaded_history'] == true &&
+                      previous?['history_prefix'] == historyKey))) {
       return;
     }
     final models = references.isEmpty
@@ -499,6 +533,7 @@ class VehicleDiagnostics extends ChangeNotifier {
       'reference_version': nextVersion,
       'calibration_schema': cacheSchema,
       'uploaded_history': uploadedHistory,
+      'history_prefix': ?historyKey,
       'restore_deferred': deferred,
       'calibration_phase': frozen && compatible ? 'frozen' : 'collecting',
       if (frozen &&
@@ -580,7 +615,7 @@ class VehicleDiagnostics extends ChangeNotifier {
     final key = '${owner ?? 'offline'}:$localId';
     final rows = await db.rawQuery(
       '''
-      SELECT s.id, d.payload, ? AS vehicle_key FROM sessions s
+      SELECT s.id, s.started_at, d.payload, ? AS vehicle_key FROM sessions s
       LEFT JOIN diagnostic_results d ON d.session_id = s.id
       WHERE s.vehicle_id = ? AND s.owner_id IS ? AND s.ended_at IS NOT NULL
       ORDER BY julianday(s.started_at) DESC, s.id DESC
@@ -619,6 +654,14 @@ class VehicleDiagnostics extends ChangeNotifier {
         ? {
             ...summary,
             'saved': rows.length,
+            'analyzed_drives': [
+              for (final row in rows)
+                if (row['payload'] != null)
+                  (
+                    id: row['id'] as int,
+                    startedAt: row['started_at'] as String,
+                  ),
+            ],
             'calibration': calibration,
             'daily_health': daily,
           }
@@ -629,6 +672,58 @@ class VehicleDiagnostics extends ChangeNotifier {
     final owner = _owner();
     final run = await store.recording(id);
     return _owner() == owner && _visible(run, owner) ? run : null;
+  }
+
+  Future<Map<int, List<DiagnosticChartPoint>>> chart(
+    int id,
+    Map<String, dynamic> report,
+  ) async {
+    final owner = _owner();
+    final run = await visibleRecording(id);
+    if (run == null ||
+        report['session'] != run.cloudId ||
+        report['vehicle_key'] != _referenceKey(run)) {
+      return {};
+    }
+    final evaluator =
+        contextOverride ??
+        (run.vehicle?.make.toLowerCase() == 'toyota' &&
+                run.vehicle!.model.toLowerCase().contains('yaris')
+            ? await _evaluator
+            : const RulesContextEvaluator());
+    final sparse = report['calibration_schema'] == 3;
+    final contextVersion = sparse
+        ? '${evaluator.version}-sparse-v1'
+        : evaluator.version;
+    final db = await store.database;
+    final refs = await db.query(
+      'diagnostic_references',
+      where: 'vehicle_key = ? AND version = ?',
+      whereArgs: [_referenceKey(run), report['model_version']],
+    );
+    final models =
+        refs.isEmpty ||
+            report['reference'] == true ||
+            report['context_model'] != contextVersion ||
+            report['calibration_phase'] != 'frozen'
+        ? <String, dynamic>{}
+        : jsonDecode(refs.single['payload'] as String) as Map<String, dynamic>;
+    final samples = <ObdSample>[];
+    for (var cursor = 0; _owner() == owner;) {
+      final page = await store.samples(id, afterId: cursor);
+      if (page.isEmpty) break;
+      samples.addAll(page.map((row) => row.sample));
+      cursor = page.last.id;
+    }
+    if (_owner() != owner) return {};
+    final points = await compute(buildDiagnosticChart, (
+      samples,
+      evaluator,
+      sparse,
+      models,
+      run.startedAt,
+    ));
+    return _owner() == owner ? points : {};
   }
 
   Future<Map<String, dynamic>?> result(int id) async {

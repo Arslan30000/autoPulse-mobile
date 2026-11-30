@@ -761,6 +761,24 @@ class SqliteObdRecordingRepository implements RecordingStore {
     return _recording(rows.single);
   }
 
+  /// Counts completed drives per profile without loading individual samples.
+  Future<Map<String, int>> completedDriveCounts(String? owner) async {
+    if (_owner() != owner) return {};
+    final rows = await (await database).rawQuery(
+      '''
+      SELECT v.source_id, COUNT(*) AS drives
+      FROM sessions s JOIN local_vehicles v ON v.id = s.vehicle_id
+      WHERE s.owner_id IS ? AND v.owner_id IS ? AND s.ended_at IS NOT NULL
+      GROUP BY v.source_id
+      ''',
+      [owner, owner],
+    );
+    if (_owner() != owner) return {};
+    return {
+      for (final row in rows) row['source_id'] as String: row['drives'] as int,
+    };
+  }
+
   RecordedObdSample _sample(Map<String, Object?> row) => RecordedObdSample(
     row['id'] as int,
     ObdSample(

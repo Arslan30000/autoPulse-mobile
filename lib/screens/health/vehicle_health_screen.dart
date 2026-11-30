@@ -2,6 +2,7 @@ import 'package:autopulse_ai/core/theme/app_colors.dart';
 import 'package:autopulse_ai/core/widgets/driving_context_card.dart';
 import 'package:autopulse_ai/core/widgets/vehicle_health_overview.dart';
 import 'package:autopulse_ai/navigation/app_router.dart';
+import 'package:autopulse_ai/screens/vehicle/vehicles_screen.dart';
 import 'package:autopulse_ai/services/driving_context/driving_context_controller.dart';
 import 'package:autopulse_ai/services/obd/obd_controller.dart';
 import 'package:flutter/material.dart';
@@ -32,9 +33,34 @@ class VehicleHealthScreen extends StatelessWidget {
                   if (contextController == null)
                     ListenableBuilder(
                       listenable: ObdController.instance,
-                      builder: (_, _) => VehicleHealthOverview(
-                        vehicleId: ObdController.instance.vehicle.id,
-                      ),
+                      builder: (context, _) {
+                        final car = ObdController.instance.vehicle;
+                        return Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            ListTile(
+                              contentPadding: EdgeInsets.zero,
+                              leading: const Icon(
+                                Icons.directions_car_outlined,
+                              ),
+                              title: Text(
+                                car.id == null
+                                    ? 'Select a car'
+                                    : car.fullDisplayName,
+                              ),
+                              subtitle: const Text('Switch car profile'),
+                              trailing: const Icon(Icons.chevron_right),
+                              onTap: () => Navigator.push<void>(
+                                context,
+                                MaterialPageRoute(
+                                  builder: (_) => const VehiclesScreen(),
+                                ),
+                              ),
+                            ),
+                            VehicleHealthOverview(vehicleId: car.id),
+                          ],
+                        );
+                      },
                     )
                   else
                     const VehicleHealthOverview(vehicleId: null),

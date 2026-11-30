@@ -293,12 +293,6 @@ class AccountDataService extends ChangeNotifier with WidgetsBindingObserver {
               _check(owner);
               existing.add(run['id']);
               restoredRuns++;
-              unawaited(
-                VehicleDiagnostics.instance?.evaluateRestored(
-                  run['id'] as String,
-                  owner,
-                ),
-              );
               message = '$restoredRuns drives restored and ready to open.';
               notifyListeners();
             } catch (error, stack) {
@@ -312,15 +306,20 @@ class AccountDataService extends ChangeNotifier with WidgetsBindingObserver {
           }
           if (page.length < 50) break;
         }
-        if (syncError == null) {
+        if (history.isNotEmpty) {
           message = 'Checking calibration from uploaded driving history...';
           notifyListeners();
           await VehicleDiagnostics.instance?.completeCloudHistory(
             owner,
             history,
+            onProgress: (done, total) {
+              if (AccountService.instance.userId != owner) return;
+              message = 'Checking saved drives ($done of $total)…';
+              notifyListeners();
+            },
           );
           _check(owner);
-          syncError = VehicleDiagnostics.instance?.error;
+          syncError ??= VehicleDiagnostics.instance?.error;
         }
         // Pending uploads can be large too. Do not make drive restoration wait
         // for them; their own durable queue and retry handling remain active.

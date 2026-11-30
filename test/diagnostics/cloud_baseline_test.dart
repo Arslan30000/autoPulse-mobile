@@ -87,14 +87,15 @@ void main() {
       (true, false),
       (true, true),
     ]) {
+      var signedInOwner = ownerId;
       final store = SqliteObdRecordingRepository(
         factory: databaseFactoryFfi,
         databasePath: inMemoryDatabasePath,
-        owner: () => ownerId,
+        owner: () => signedInOwner,
       );
       final pipeline = VehicleDiagnostics(
         store,
-        owner: () => ownerId,
+        owner: () => signedInOwner,
         clock: () => DateTime.utc(2026, 1, partial ? 6 : 4, 12),
         contextOverride: const RulesContextEvaluator(),
       );
@@ -123,6 +124,22 @@ void main() {
             });
             await pipeline.evaluate(id);
           }
+          for (final entry in [remote[0], remote[2]]) {
+            await store.importCloudPages(
+              entry.$1,
+              car,
+              pages(entry.$2),
+              ownerId,
+            );
+          }
+          await pipeline.completeCloudHistory(
+            ownerId,
+            remote.take(3).map((entry) => entry.$1).toList(),
+          );
+          expect(
+            (await pipeline.healthSummary(car.id))!['calibration']['state'],
+            'collecting',
+          );
         }
         pipeline.beginCloudHistory(ownerId);
         for (final entry in reverse ? remote.reversed : remote) {
@@ -134,11 +151,11 @@ void main() {
           (await pipeline.healthSummary(car.id))!['calibration']['state'],
           'collecting',
         );
-        await pipeline.completeCloudHistory(
-          ownerId,
-          remote.reversed.map((e) => e.$1).toList(),
-        );
-        expect(pipeline.error, isNull);
+        await pipeline.completeCloudHistory(ownerId, [
+          ...remote.reversed.map((e) => e.$1),
+          if (partial) {...cloudRun(5).$1, 'id': 'missing-yaris-run'},
+        ]);
+        expect(pipeline.error, partial ? isNotNull : isNull);
         final summary = (await pipeline.healthSummary(car.id))!;
         final state = summary['calibration'] as Map;
         expect(state['state'], 'frozen');
@@ -158,15 +175,43 @@ void main() {
           )['score'],
           lessThan(100),
         );
+        final latest = (await store.listRecordings(ownerId))
+            .firstWhere((run) => run.cloudId == 'uploaded-run-4');
+        final report = (await pipeline.result(latest.id))!;
+        final trace = (await pipeline.chart(latest.id, report))[16]!;
+        expect(trace.first.seconds, 0);
+        expect(trace.last.seconds, 660);
+        expect(
+          trace.any((point) => point.high != null && point.value > point.high!),
+          isTrue,
+        );
         final reference =
             (await (await store.database).query('diagnostic_references'))
                     .single['payload']
                 as String;
         artifacts.add(reference);
         fingerprints.add(state['reference_id'] as String);
-        await pipeline.completeCloudHistory(
-          ownerId,
-          remote.map((e) => e.$1).toList(),
+        signedInOwner = 'other-account';
+        expect(await pipeline.chart(latest.id, report), isEmpty);
+        final other = (await pipeline.healthSummary(car.id))!;
+        expect(other['saved'], 0);
+        expect(
+          (other['daily_health'] as List).every((day) => day['score'] == null),
+          isTrue,
+        );
+        signedInOwner = ownerId;
+        expect(
+          (await pipeline.healthSummary(car.id))!['daily_health'],
+          summary['daily_health'],
+        );
+        await pipeline.completeCloudHistory(ownerId, [
+          ...remote.map((e) => e.$1),
+          {...cloudRun(5).$1, 'id': 'missing-run', 'vehicle_id': 'other-car'},
+        ]);
+        expect(pipeline.error, isNotNull);
+        expect(
+          (await pipeline.healthSummary(car.id))!['daily_health'],
+          summary['daily_health'],
         );
         expect(
           (await (await store.database).query('diagnostic_references'))
@@ -194,7 +239,7 @@ void main() {
     expect(fingerprints[0], fingerprints[2]);
   });
   test(
-    'incomplete, cross-owner or mismatched car manifest cannot train',
+    'only complete, owner-matched drives can contribute to calibration',
     () async {
       final store = SqliteObdRecordingRepository(
         factory: databaseFactoryFfi,
@@ -222,7 +267,7 @@ void main() {
       expect(pipeline.error, isNotNull);
       expect(
         await (await store.database).query('diagnostic_calibration_runs'),
-        isEmpty,
+        hasLength(2),
       );
       for (final mutation in [
         {'owner_id': 'another-owner'},

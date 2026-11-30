@@ -4,6 +4,7 @@ import 'package:autopulse_ai/services/account_service.dart';
 import 'package:autopulse_ai/services/account_data_service.dart';
 import 'package:autopulse_ai/services/obd/obd_controller.dart';
 import 'package:autopulse_ai/screens/vehicle/add_vehicle_screen.dart';
+import 'package:autopulse_ai/repositories/obd_recording_repository.dart';
 
 class VehiclesScreen extends StatefulWidget {
   const VehiclesScreen({super.key});
@@ -14,6 +15,7 @@ class VehiclesScreen extends StatefulWidget {
 class _VehiclesScreenState extends State<VehiclesScreen> {
   final _data = AccountDataService.instance;
   List<Vehicle> _cars = [];
+  Map<String, int>? _driveCounts;
   String? _error;
   bool _loading = true;
   @override
@@ -25,10 +27,25 @@ class _VehiclesScreenState extends State<VehiclesScreen> {
   Future<void> _load() async {
     final owner = AccountService.instance.userId;
     try {
-      final cars = await _data.vehicles.list(owner);
+      final cars = [...await _data.vehicles.list(owner)];
+      final store = ObdController.instance.repository;
+      final driveCounts = store is SqliteObdRecordingRepository
+          ? await store.completedDriveCounts(owner)
+          : null;
+      if (driveCounts != null) {
+        cars.sort((a, b) {
+          final byDrives = (driveCounts[b.id] ?? 0).compareTo(
+            driveCounts[a.id] ?? 0,
+          );
+          return byDrives == 0
+              ? a.fullDisplayName.compareTo(b.fullDisplayName)
+              : byDrives;
+        });
+      }
       if (mounted && owner == AccountService.instance.userId) {
         setState(() {
           _cars = cars;
+          _driveCounts = driveCounts;
           _error = null;
         });
       }
@@ -104,7 +121,7 @@ class _VehiclesScreenState extends State<VehiclesScreen> {
               child: ListTile(
                 leading: const Icon(Icons.directions_car),
                 title: Text(car.displayName),
-                subtitle: Text('${car.year}'),
+                subtitle: Text(_description(car)),
                 trailing: ObdController.instance.vehicle.id == car.id
                     ? const Icon(Icons.check_circle)
                     : null,
@@ -115,4 +132,18 @@ class _VehiclesScreenState extends State<VehiclesScreen> {
       ),
     ),
   );
+
+  String _description(Vehicle car) {
+    final count = _driveCounts?[car.id] ?? 0;
+    final id = car.id;
+    final duplicate = _cars.any(
+      (other) => other.id != id && other.fullDisplayName == car.fullDisplayName,
+    );
+    return [
+      '${car.year}',
+      if (_driveCounts != null)
+        '$count saved ${count == 1 ? 'drive' : 'drives'}',
+      if (duplicate && id != null) 'Profile ${id.split('-').first}',
+    ].join(' · ');
+  }
 }

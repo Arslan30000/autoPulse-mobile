@@ -86,6 +86,17 @@ void main() {
     expect(find.text('Your next drive starts here'), findsOneWidget);
     expect(find.text('100'), findsNothing);
   });
+  testWidgets('shows the latest saved score when today has no score', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      panel(frozen, data: days.where((day) => day['score'] == 100).toList()),
+    );
+    expect(find.text('100'), findsOneWidget);
+    await tester.tap(find.byTooltip('Next recorded day'));
+    await tester.pump();
+    expect(find.text('Your next drive starts here'), findsOneWidget);
+  });
   testWidgets('phone/tablet and large text do not overflow', (tester) async {
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);

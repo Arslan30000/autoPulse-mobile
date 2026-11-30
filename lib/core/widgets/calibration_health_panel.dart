@@ -50,7 +50,14 @@ class _CalibrationHealthPanelState extends State<CalibrationHealthPanel> {
       today,
       ...widget.days.map((day) => day['date'] as String),
     }.where((day) => day.compareTo(today) <= 0).toList()..sort();
-    final selected = dates.contains(_selectedDate) ? _selectedDate! : today;
+    final latestScored = dates.lastWhere(
+      (date) =>
+          widget.days.any((day) => day['date'] == date && day['score'] != null),
+      orElse: () => today,
+    );
+    final selected = dates.contains(_selectedDate)
+        ? _selectedDate!
+        : latestScored;
     final index = dates.indexOf(selected);
     final day = widget.days.where((day) => day['date'] == selected).firstOrNull;
     final score = (day?['score'] as num?)?.toInt();

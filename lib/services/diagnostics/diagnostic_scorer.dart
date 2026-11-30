@@ -311,7 +311,8 @@ Map<String, dynamic> scoreDiagnosticWindows(
       'unit': parameter.unit,
       'ranges': {
         for (final entry in observedByContext.entries)
-          if (entry.value.length >= 5) entry.key: _observedRange(entry.value),
+          if (entry.value.length >= 5)
+            entry.key: diagnosticObservedRange(entry.value),
       },
       'reference_ranges': referenceByContext,
     };
@@ -323,7 +324,49 @@ Map<String, dynamic> scoreDiagnosticWindows(
   return {'windows': windows.length, 'checks': checks, 'events': events};
 }
 
-Map<String, dynamic> _observedRange(List<double> values) {
+typedef DiagnosticChartPoint = ({
+  double seconds,
+  String context,
+  double value,
+  double? low,
+  double? high,
+});
+
+Map<int, List<DiagnosticChartPoint>> buildDiagnosticChart(
+  (List<ObdSample>, ContextEvaluator, bool, Map<String, dynamic>, DateTime)
+  input,
+) {
+  final traces = <int, List<DiagnosticChartPoint>>{};
+  for (final window in diagnosticWindows(
+    input.$1,
+    input.$2,
+    sparse: input.$3,
+  )) {
+    for (final entry in window.values.entries) {
+      final value = entry.value;
+      if (!value.isFinite) continue;
+      final pid = entry.key;
+      final context = window.context;
+      final model = context == null
+          ? null
+          : (input.$4['$pid'] as Map?)?[diagnosticGroup(context, pid)] as Map?;
+      final expected = model == null
+          ? null
+          : diagnosticExpected(model, window.inputs);
+      final threshold = (model?['threshold'] as num?)?.toDouble();
+      traces.putIfAbsent(pid, () => []).add((
+        seconds: window.at.difference(input.$5).inMilliseconds / 1000,
+        context: context ?? 'all',
+        value: value.toDouble(),
+        low: expected == null ? null : expected - threshold!,
+        high: expected == null ? null : expected + threshold!,
+      ));
+    }
+  }
+  return traces;
+}
+
+Map<String, dynamic> diagnosticObservedRange(List<double> values) {
   final latest = values.last;
   values.sort();
   return {

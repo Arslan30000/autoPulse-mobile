@@ -3,11 +3,16 @@ import 'package:autopulse_ai/services/diagnostics/vehicle_diagnostics.dart';
 import 'package:autopulse_ai/services/account_data_service.dart';
 import 'package:flutter/material.dart';
 
-import 'sensor_range_meter.dart';
+import 'diagnostic_range_chart.dart';
 
 class SavedDiagnosticPanel extends StatefulWidget {
-  const SavedDiagnosticPanel({super.key, required this.sessionId});
+  const SavedDiagnosticPanel({
+    super.key,
+    required this.sessionId,
+    this.chartOnly = false,
+  });
   final int sessionId;
+  final bool chartOnly;
 
   @override
   State<SavedDiagnosticPanel> createState() => _SavedDiagnosticPanelState();
@@ -58,18 +63,40 @@ class _SavedDiagnosticPanelState extends State<SavedDiagnosticPanel> {
               : () => pipeline!.evaluate(widget.sessionId),
         );
       }
-      return DiagnosticResultView(report: report);
+      final chart = DiagnosticRangeChart(
+        sessionId: widget.sessionId,
+        report: report,
+      );
+      if (widget.chartOnly) {
+        final date = DateTime.tryParse(report['started_at'] as String? ?? '');
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (date != null)
+              Text(
+                'Analyzed drive · ${MaterialLocalizations.of(context).formatMediumDate(date.toLocal())}',
+              ),
+            const SizedBox(height: 12),
+            chart,
+          ],
+        );
+      }
+      return DiagnosticResultView(report: report, chart: chart);
     },
   );
 }
 
 class DiagnosticResultView extends StatelessWidget {
-  const DiagnosticResultView({super.key, required this.report});
+  const DiagnosticResultView({
+    super.key,
+    required this.report,
+    required this.chart,
+  });
   final Map<String, dynamic> report;
+  final Widget chart;
 
   @override
   Widget build(BuildContext context) {
-    final checks = (report['checks'] as Map).entries;
     final codes = report['dtc_evidence'] as List;
     final events = report['events'] as List;
     final gate = report['dtc_gate'] as String;
@@ -80,7 +107,7 @@ class DiagnosticResultView extends StatelessWidget {
           report['reference'] == true
               ? 'Personal reference updated · v${report['reference_version']}'
               : report['model_version'] == 0
-              ? 'Recorded sensor ranges'
+              ? 'Recorded sensor readings'
               : '${report['status']} · Personal reference v${report['model_version']}',
           style: Theme.of(context).textTheme.titleLarge,
         ),
@@ -91,24 +118,12 @@ class DiagnosticResultView extends StatelessWidget {
           _ => 'Start and stop a drive with the adapter connected to qualify a personal model baseline.',
         }),
         const SizedBox(height: 8),
-        const Text(
-          'Choose a driving condition to see its range. Observed bands show the middle 80% of recorded values.',
-        ),
         const SizedBox(height: 12),
         if (codes.isNotEmpty)
           Text(
             'ECU codes: ${codes.map((code) => "${code['code']} (${code['status']})").join(', ')}',
           ),
-        for (final entry in checks)
-          SensorRangeMeter(
-            key: ValueKey(entry.key),
-            check: entry.value as Map,
-            previous:
-                (report['previous_ranges'] as Map?)?[entry.key] as Map? ?? {},
-            findings: events
-                .where((event) => '${event['pid']}' == entry.key)
-                .length,
-          ),
+        chart,
         for (final event in events)
           ExpansionTile(
             title: Text('${event['signal']} · ${event['direction']}'),
