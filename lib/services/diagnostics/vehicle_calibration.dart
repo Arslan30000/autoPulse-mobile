@@ -74,6 +74,8 @@ Map<String, dynamic> emptyCalibration() => {
   if (runs.isEmpty) return (emptyCalibration(), null);
   final version = runs.first['context_model'];
   final adaptive = runs.first['adaptive_signals'] == true;
+  final loadProfile = version.toString().endsWith('-load');
+  final airflowProfile = version.toString().endsWith('-airflow');
   runs.removeWhere((run) => run['context_model'] != version);
   final days = <String>[];
   final usable = <String, List<DiagnosticWindow>>{};
@@ -92,7 +94,13 @@ Map<String, dynamic> emptyCalibration() => {
         .where(
           (w) =>
               w.context != null &&
-              (adaptive ? w.values.isNotEmpty : w.values.containsKey(16)),
+              (loadProfile
+                  ? w.values.containsKey(4)
+                  : airflowProfile
+                  ? w.values.containsKey(16)
+                  : adaptive
+                  ? w.values.isNotEmpty
+                  : w.values.containsKey(16)),
         )
         .toList();
     // Sparse imports contribute only usable windows. Unsupported intervals
@@ -124,12 +132,86 @@ Map<String, dynamic> emptyCalibration() => {
     (days.take(2).contains(run['day']) ? fitting : checking).addAll(rows);
   }
   final models = fitDiagnosticReference(fitting);
+  if (loadProfile) models.removeWhere((pid, _) => pid != '4');
   final checkedModels = <String, dynamic>{};
   for (final entry in models.entries) {
     final pid = int.parse(entry.key);
     final groups = <String, dynamic>{};
     for (final group in (entry.value as Map).entries) {
       final model = Map<String, dynamic>.from(group.value as Map);
+      if (loadProfile) {
+        final fitRows = fitting
+            .where(
+              (w) =>
+                  w.values.containsKey(pid) &&
+                  diagnosticGroup(w.context!, pid) == group.key,
+            )
+            .toList();
+        final checkRows = checking
+            .where(
+              (w) =>
+                  w.values.containsKey(pid) &&
+                  diagnosticGroup(w.context!, pid) == group.key,
+            )
+            .toList();
+        if (checkRows.length < 20) continue;
+        final targets = fitRows.map((w) => w.values[pid]!).toList()..sort();
+        final middle = targets.length ~/ 2;
+        final center = targets.length.isOdd
+            ? targets[middle]
+            : (targets[middle - 1] + targets[middle]) / 2;
+        final ridgeError = checkRows.fold<double>(
+          0,
+          (sum, w) =>
+              sum +
+              (w.values[pid]! - diagnosticExpected(model, w.inputs)).abs(),
+        );
+        final medianError = checkRows.fold<double>(
+          0,
+          (sum, w) => sum + (w.values[pid]! - center).abs(),
+        );
+        final scales = <double>[];
+        for (var i = 1; i < 5; i++) {
+          final mean =
+              fitRows.fold<double>(0, (sum, w) => sum + w.inputs[i]) /
+              fitRows.length;
+          final variance =
+              fitRows.fold<double>(
+                0,
+                (sum, w) => sum + math.pow(w.inputs[i] - mean, 2),
+              ) /
+              fitRows.length;
+          scales.add(math.max([.1, .1, .05, .2][i - 1], math.sqrt(variance)));
+        }
+        final step = math.max(1, (fitRows.length / 1000).ceil());
+        final neighbors = <String, dynamic>{
+          'method': 'nearest_neighbors',
+          'scales': scales,
+          'prototypes': [
+            for (var i = 0; i < fitRows.length; i += step)
+              [...fitRows[i].inputs.skip(1), fitRows[i].values[pid]!],
+          ],
+        };
+        final neighborError = checkRows.fold<double>(
+          0,
+          (sum, w) =>
+              sum +
+              (w.values[pid]! - diagnosticExpected(neighbors, w.inputs)).abs(),
+        );
+        model['method'] = ridgeError <= medianError
+            ? 'ridge'
+            : 'context_median';
+        model['checking_mae_ridge'] = ridgeError / checkRows.length;
+        model['checking_mae_median'] = medianError / checkRows.length;
+        model['checking_mae_nearest_neighbors'] =
+            neighborError / checkRows.length;
+        if (medianError < ridgeError) {
+          model['coef'] = [center, 0.0, 0.0, 0.0, 0.0];
+        }
+        if (neighborError < math.min(ridgeError, medianError)) {
+          model.addAll(neighbors);
+        }
+      }
       final residuals = [
         for (final w in checking)
           if (w.values.containsKey(pid) &&
@@ -143,11 +225,20 @@ Map<String, dynamic> emptyCalibration() => {
         residuals[(.99 * residuals.length).ceil() - 1],
       );
       model['calibration_windows'] = residuals.length;
+      if (loadProfile) {
+        model['checking_mae'] =
+            residuals.reduce((a, b) => a + b) / residuals.length;
+        // Engineering resolution policy: an extremely broad learned band must
+        // not turn an uncertain comparison into a reassuring daily score.
+        model['score_eligible'] =
+            (model['checking_mae'] as double) <= 10 &&
+            (model['threshold'] as double) <= 25;
+      }
       groups[group.key as String] = model;
     }
     if (groups.isNotEmpty) checkedModels[entry.key] = groups;
   }
-  var primary = 16;
+  var primary = loadProfile ? 4 : 16;
   int countCoverage(int pid) => checking
       .where(
         (w) =>
@@ -158,7 +249,7 @@ Map<String, dynamic> emptyCalibration() => {
                 false),
       )
       .length;
-  if (adaptive) {
+  if (adaptive && !loadProfile && !airflowProfile) {
     for (final pid in checkedModels.keys.map(int.parse)) {
       if (countCoverage(pid) > countCoverage(primary)) primary = pid;
     }
@@ -166,7 +257,11 @@ Map<String, dynamic> emptyCalibration() => {
   final primaryModels = checkedModels['$primary'] as Map? ?? {};
   final covered = countCoverage(primary);
   final coverage = checking.isEmpty ? 0.0 : covered / checking.length;
-  final requiredCoverage = adaptive ? .60 : calibrationCoverage;
+  final requiredCoverage = loadProfile || airflowProfile
+      ? calibrationCoverage
+      : adaptive
+      ? .60
+      : calibrationCoverage;
   final idle = fitting.any((w) => w.context!.startsWith('idling:'));
   final moving = fitting.any(
     (w) =>
@@ -200,8 +295,19 @@ Map<String, dynamic> emptyCalibration() => {
     'calibration_days': math.max(0, days.length - 2),
     'supported_contexts': primaryModels.length,
     if (adaptive && primaryModels.isNotEmpty) 'score_pid': primary,
+    if (loadProfile) 'baseline_profile': 'engine_load',
+    if (loadProfile)
+      'limited_contexts': [
+        for (final e in primaryModels.entries)
+          if ((e.value as Map)['score_eligible'] == false) e.key,
+      ],
+    if (airflowProfile) 'baseline_profile': 'airflow',
     if (adaptive) 'modeled_pids': checkedModels.keys.map(int.parse).toList(),
-    if (adaptive) 'score_contexts': primaryModels.keys.toList(),
+    if (adaptive)
+      'score_contexts': [
+        for (final e in primaryModels.entries)
+          if ((e.value as Map)['score_eligible'] != false) e.key,
+      ],
     'usable_seconds': seconds.floor(),
     'checking_coverage': coverage,
     'context_model': version,

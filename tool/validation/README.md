@@ -1,0 +1,53 @@
+# Recorded-CSV synthetic validation
+
+This explicit offline runner uses the **production Dart parser, feature replay,
+calibrator, scorer and score aggregation**. It does not connect to Supabase,
+alter a recording, inject into an ECU, or train on injected observations.
+
+From the project root in PowerShell:
+
+```powershell
+$env:FYP_VALIDATION_DATA_ROOT = 'D:\FYP\autoPulse-mobile\data'
+$env:FYP_VALIDATION_OUTPUT = 'ml/output/fyp1-validation-2026-12-03'
+flutter test --no-pub tool/validation/recording_injection_test.dart --reporter expanded
+```
+
+The input root must contain `Honda_Fit` and `honda civic` CSV directories. Private
+raw data is deliberately not committed. The regular CI suite runs public
+synthetic fixtures; this private-data runner is invoked separately and fails
+clearly if its input folders or a production-qualified reference are missing.
+
+## Fixed protocol
+
+1. Deduplicate byte-identical files in memory. Parse original timestamps,
+   quality and sensor values. Replay runs chronologically.
+2. Stop reference construction at the first prefix that meets the unchanged
+   production gates. Earlier qualifying dates fit, later checking dates select
+   models and tolerances. Freeze before testing any intervention.
+3. Run the untouched control for every original recording. Strictly later,
+   unused runs are `independent_later_run`. Other runs are explicitly
+   `reference_period_replay`: valid software checks, **not independent accuracy**.
+4. Define 42 cases per recording at offsets 120, 600 and 900 seconds: load steps
+   of +/-10 and +/-20 percentage points for 5 or 60 seconds; +/-20 pp ramps over
+   120 seconds; and 60-second dropout, stuck, 1% and 99% saturation cases.
+5. Skip intervals outside the recording, unchanged interventions, and any shift
+   producing a load outside 0..100. Never clip or replace missing values with zero.
+6. Replay each modified **in-memory raw** recording through the same production
+   functions. Numeric target interventions must preserve predictors and groups.
+   Dropouts can invalidate snapshots and reduce coverage.
+7. Record supported windows, existing overlapping control events, new events,
+   detection delay, coverage and hypothetical replay score. Count only new
+   events starting during the intervention and detected before its end plus one
+   five-second window; a control event in the interval prevents detection credit.
+8. Assert original source hashes and frozen model hashes are unchanged. Output
+   full `results.json` and aggregate `summary.json` to the ignored output folder.
+
+`deployed_score` is always null for reused reference/history recordings. Their
+`assessment` is an explicitly hypothetical replay diagnostic, not an app result.
+The score requires at least 300 assessed seconds and 80% coverage. Do not report
+the number of successful assertions, all-case detection fraction, or checking
+coverage as real mechanical-fault accuracy. Report each perturbation family and
+independent/reused-data stratum separately, including unsupported and skipped cases.
+
+Curated measured results and panel instructions:
+[FYP-1 validation, 3 December](../../docs/ml/fyp1-validation-2026-12-03.md).

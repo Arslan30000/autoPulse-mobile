@@ -1,5 +1,15 @@
 # Vehicle baseline calibration implementation plan
 
+**Current validation, 3 December 2026:** see
+[Fit/Civic injection results and latest-run assessment](fyp1-validation-2026-12-03.md).
+This evidence supersedes earlier plans and makes no independent Civic detection claim.
+
+**Finalization update, 2 December 2026:** application 1.1.5+8 adds versioned
+snapshot replay, robust CSV identity/import, generic MAF/load selection,
+checking-based candidate selection, uncertainty abstention and archived reference
+rebuilds. Read [the finalization record](fyp1-finalization.md) for actual behavior,
+tests and evidence limits; the dated plan below preserves earlier design history.
+
 21 November 2026. Branch: `feature/vehicle-baseline-calibration`.
 
 ## Implementation update — 22 November 2026

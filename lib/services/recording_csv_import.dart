@@ -6,6 +6,7 @@ import 'package:autopulse_ai/repositories/obd_recording_repository.dart';
 import 'package:csv/csv.dart';
 import 'package:flutter/foundation.dart';
 import 'package:uuid/uuid.dart';
+import 'package:crypto/crypto.dart';
 
 const recordingCsvMaxBytes = 20 * 1024 * 1024;
 
@@ -18,11 +19,46 @@ Future<int> importRecordingCsv(
   if (vehicle.id == null || vehicle.ownerId != owner) {
     throw const FormatException('Select a car in this account first.');
   }
-  final id = const Uuid().v4();
   final rows = await compute(
-    (Uint8List data) => parseRecordingCsv(data, id, owner),
+    (Uint8List data) => parseRecordingCsv(data, 'csv-import', owner),
     bytes,
   );
+  final fingerprint = await compute(_fingerprint, rows);
+  var id = const Uuid().v5(
+    Namespace.url.value,
+    '$owner:${vehicle.id}:csv-v2:$fingerprint',
+  );
+  // Compare legacy/cloud copies too: formatting, column order and export IDs
+  // are not new measurements. Account and selected car remain part of identity.
+  final db = await store.database;
+  final candidates = await db.rawQuery(
+    '''SELECT s.id, s.cloud_id FROM sessions s
+    WHERE s.owner_id = ? AND s.vehicle_id = ?
+      AND julianday(s.started_at) = julianday(?)
+      AND julianday(s.ended_at) = julianday(?)
+      AND (SELECT COUNT(*) FROM samples r WHERE r.session_id = s.id) = ?''',
+    [
+      owner,
+      vehicle.id,
+      rows.first['received_at'],
+      rows.last['received_at'],
+      rows.length,
+    ],
+  );
+  for (final candidate in candidates) {
+    final previous = await db.query(
+      'samples',
+      where: 'session_id = ?',
+      whereArgs: [candidate['id']],
+    );
+    if (await compute(_fingerprint, previous) == fingerprint) {
+      id = candidate['cloud_id'] as String;
+      break;
+    }
+  }
+  for (final row in rows) {
+    row['session_id'] = id;
+  }
   return store.importCloud(
     {
       'id': id,
@@ -48,9 +84,13 @@ List<Map<String, dynamic>> parseRecordingCsv(
   if (bytes.length > recordingCsvMaxBytes) {
     throw const FormatException('Choose a CSV smaller than 20 MB.');
   }
-  final text = utf8.decode(bytes).replaceFirst(RegExp(r'^\uFEFF'), '');
+  final text = utf8
+      .decode(bytes)
+      .replaceFirst(RegExp(r'^\uFEFF'), '')
+      .replaceAll('\r\n', '\n')
+      .replaceAll('\r', '\n');
   final converter = CsvToListConverter(
-    eol: text.contains('\r\n') ? '\r\n' : '\n',
+    eol: '\n',
     shouldParseNumbers: false,
     allowInvalid: false,
   );
@@ -122,6 +162,11 @@ List<Map<String, dynamic>> parseRecordingCsv(
       int latency,
       String unit,
     ) {
+      if (requested.isAfter(at)) {
+        throw const FormatException(
+          'A reading cannot arrive before it was requested.',
+        );
+      }
       final value = raw.isEmpty ? null : double.tryParse(raw);
       if ((raw.isNotEmpty && (value == null || !value.isFinite)) ||
           (quality == 'valid') != (value != null) ||
@@ -206,4 +251,19 @@ List<Map<String, dynamic>> parseRecordingCsv(
     result[index]['sample_id'] = index + 1;
   }
   return result;
+}
+
+String _fingerprint(List<Map<String, Object?>> rows) {
+  final measurements = [
+    for (final row in rows)
+      jsonEncode([
+        row['pid'],
+        (row['value'] as num?)?.toDouble(),
+        row['quality'],
+        DateTime.parse(row['requested_at'] as String).toUtc().toIso8601String(),
+        DateTime.parse(row['received_at'] as String).toUtc().toIso8601String(),
+        row['latency_ms'],
+      ]),
+  ]..sort();
+  return sha256.convert(utf8.encode(jsonEncode(measurements))).toString();
 }

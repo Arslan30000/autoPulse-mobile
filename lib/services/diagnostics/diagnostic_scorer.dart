@@ -5,12 +5,15 @@ import 'package:autopulse_ai/services/driving_context/context_evaluator.dart';
 import 'package:autopulse_ai/services/driving_context/context_features.dart';
 import 'package:autopulse_ai/services/driving_context/driving_context_controller.dart';
 
+import 'baseline_context.dart';
+
 const diagnosticSignals = <int, (double, int, double, double)>{
   16: (1, 3, 0, 655.35),
   5: (4, 6, -40, 215),
   15: (5, 6, -40, 215),
   6: (5, 4, -100, 99.22),
   7: (4, 6, -100, 99.22),
+  4: (10, 3, 0, 100),
 };
 
 ObdParameter signalParameter(int pid) =>
@@ -54,16 +57,26 @@ List<DiagnosticWindow> diagnosticWindows(
   final origin = samples.first.$2.receivedAt.toUtc();
   final end = samples.last.$2.receivedAt.toUtc();
   final windows = <DiagnosticWindow>[];
+  final atomic = evaluator is BaselineContextEvaluator;
+  final loadProfile = evaluator is BaselineContextEvaluator && evaluator.load;
   var cursor = 0;
   var previousBucket = -1;
   try {
     for (var at = origin; ;) {
       while (cursor < samples.length &&
           !samples[cursor].$2.receivedAt.isAfter(at)) {
-        final sample = samples[cursor++].$2;
-        buffer.add(sample);
-        controller.accept(sample);
-        latest[sample.parameter.pid] = sample;
+        final stamp = samples[cursor].$2.receivedAt;
+        final snapshot = <ObdSample>[];
+        do {
+          final sample = samples[cursor++].$2;
+          snapshot.add(sample);
+          buffer.add(sample);
+          latest[sample.parameter.pid] = sample;
+          if (!atomic) controller.accept(sample);
+        } while (atomic &&
+            cursor < samples.length &&
+            samples[cursor].$2.receivedAt == stamp);
+        if (atomic) controller.acceptSnapshot(snapshot);
       }
       controller.expire(at);
       final elapsed = at.difference(origin).inMicroseconds / 1e6;
@@ -73,6 +86,7 @@ List<DiagnosticWindow> diagnosticWindows(
         final values = <int, double>{};
         final quality = <int, String>{};
         for (final entry in diagnosticSignals.entries) {
+          if (entry.key == 4 && !loadProfile) continue;
           final sample = latest[entry.key];
           final value = sample?.value;
           var status = sample?.status.name ?? 'missing';
@@ -95,14 +109,30 @@ List<DiagnosticWindow> diagnosticWindows(
         final features = buffer.extract(at);
         final supported =
             features != null &&
-            state.state.isOperating &&
-            state.state.name != 'engineOff';
+            (loadProfile
+                ? features.rpm >= 500
+                : state.state.isOperating && state.state.name != 'engineOff');
+        final condition = loadProfile && features != null
+            ? features.speed <= 1
+                  ? 'idling'
+                  : features.speed >= 80
+                  ? 'highwayCruising'
+                  : 'cityCruising'
+            : state.state.name;
         windows.add(
           DiagnosticWindow(
             bucket,
             at,
             supported
-                ? '${state.state.name}:${state.highDemand ? 'demand' : 'ordinary'}:${elapsed < 600 ? 'initial' : 'later'}'
+                ? '$condition:${loadProfile
+                      ? 'ordinary'
+                      : state.highDemand
+                      ? 'demand'
+                      : 'ordinary'}:${loadProfile
+                      ? 'later'
+                      : elapsed < 600
+                      ? 'initial'
+                      : 'later'}'
                 : null,
             supported
                 ? [
@@ -110,7 +140,9 @@ List<DiagnosticWindow> diagnosticWindows(
                     features.rpm / 3000,
                     features.speed / 120,
                     features.values[3] / 100,
-                    math.min(elapsed, 600) / 600,
+                    loadProfile
+                        ? features.acceleration
+                        : math.min(elapsed, 600) / 600,
                   ]
                 : [],
             values,
@@ -128,10 +160,34 @@ List<DiagnosticWindow> diagnosticWindows(
   return windows;
 }
 
-String diagnosticGroup(String context, int pid) =>
-    pid == 16 ? context.substring(0, context.lastIndexOf(':')) : context;
+String diagnosticGroup(String context, int pid) => pid == 16 || pid == 4
+    ? context.substring(0, context.lastIndexOf(':'))
+    : context;
 
 double diagnosticExpected(Map model, List<double> x) {
+  if (model['method'] == 'nearest_neighbors') {
+    final neighbors = <(double, double)>[];
+    final scales = List<double>.from(model['scales'] as List);
+    for (final raw in model['prototypes'] as List) {
+      final row = List<num>.from(raw as List);
+      var distance = 0.0;
+      for (var i = 1; i < 5; i++) {
+        distance += math.pow((x[i] - row[i - 1]) / scales[i - 1], 2).toDouble();
+      }
+      neighbors.add((distance, row[4].toDouble()));
+    }
+    neighbors.sort((a, b) => a.$1.compareTo(b.$1));
+    // Include all exact-distance ties: a CSV/source ordering must not select
+    // a different target at the neighbour boundary.
+    final radius = neighbors[math.min(14, neighbors.length - 1)].$1;
+    final targets =
+        neighbors.where((n) => n.$1 <= radius + 1e-12).map((n) => n.$2).toList()
+          ..sort();
+    final m = targets.length ~/ 2;
+    return targets.length.isOdd
+        ? targets[m]
+        : (targets[m - 1] + targets[m]) / 2;
+  }
   final coefficients = model['coef'] as List;
   var value = 0.0;
   for (var i = 0; i < x.length; i++) {
@@ -232,7 +288,7 @@ Map<String, dynamic> scoreDiagnosticWindows(
     final referenceByContext = <String, Map<String, dynamic>>{};
     Map<String, dynamic>? event;
     for (final window in windows) {
-      final reason = window.quality[pid]!;
+      final reason = window.quality[pid] ?? 'missing';
       quality.update(reason, (n) => n + 1, ifAbsent: () => 1);
       final observed = window.values[pid];
       if (observed != null) valid++;
@@ -244,6 +300,12 @@ Map<String, dynamic> scoreDiagnosticWindows(
           ? null
           : (models['$pid'] as Map?)?[diagnosticGroup(context, pid)] as Map?;
       if (observed == null || model == null || context == null) {
+        count = 0;
+        continue;
+      }
+      if (model['score_eligible'] == false) {
+        quality[reason] = quality[reason]! - 1;
+        quality.update('uncertainReference', (n) => n + 1, ifAbsent: () => 1);
         count = 0;
         continue;
       }
@@ -277,6 +339,7 @@ Map<String, dynamic> scoreDiagnosticWindows(
           'context': context,
           'started_at': window.at.toIso8601String(),
           'suggested_check': switch (pid) {
+            4 => 'Compare similar driving conditions, accessories and road demand. Review ECU codes; a load deviation does not identify a failed part.',
             16 => 'Inspect the intake duct, air filter and airflow sensor connector.',
             5 => 'Review the warm-up trace and the vehicle cooling-system service checks.',
             15 => 'Compare stationary heat soak with moving readings and inspect the intake temperature connector.',

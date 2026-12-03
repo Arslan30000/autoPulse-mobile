@@ -64,4 +64,65 @@ void main() {
       throwsFormatException,
     );
   });
+
+  test('mixed export line endings retain all measurements', () {
+    final rows = parseRecordingCsv(
+      bytes(
+        'received_at_utc,pid,value,quality,unit\r\n'
+        '$date,0C,800,valid,rpm\n$date,0D,0,valid,km/h\r\n',
+      ),
+      'run',
+      'owner',
+    );
+    expect(rows.map((r) => r['pid']), [12, 13]);
+  });
+
+  test(
+    'equivalent CSV exports import once per account and selected car',
+    () async {
+      final store = SqliteObdRecordingRepository(
+        factory: databaseFactoryFfi,
+        databasePath: inMemoryDatabasePath,
+        owner: () => 'owner',
+      );
+      addTearDown(store.close);
+      const car = Vehicle(
+        id: 'generic-car',
+        ownerId: 'owner',
+        make: 'Other',
+        model: 'Car',
+        year: 2015,
+      );
+      final first = await importRecordingCsv(
+        store,
+        bytes('timestamp_utc,rpm,speed\n$date,800,0\n'),
+        car,
+        'owner',
+      );
+      final again = await importRecordingCsv(
+        store,
+        bytes('timestamp_utc,speed,rpm\r\n$date,0.0,800.0\r\n'),
+        car,
+        'owner',
+      );
+      expect(again, first);
+      expect(await store.listRecordings('owner'), hasLength(1));
+      const second = Vehicle(
+        id: 'other-car',
+        ownerId: 'owner',
+        make: 'Other',
+        model: 'Car',
+        year: 2016,
+      );
+      expect(
+        await importRecordingCsv(
+          store,
+          bytes('timestamp_utc,rpm,speed\n$date,800,0\n'),
+          second,
+          'owner',
+        ),
+        isNot(first),
+      );
+    },
+  );
 }

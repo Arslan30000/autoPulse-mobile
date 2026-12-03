@@ -25,6 +25,7 @@ class _VehicleHealthOverviewState extends State<VehicleHealthOverview>
   int? _chartRunId;
   Timer? _dayTimer;
   StreamSubscription<void>? _account;
+  bool _rebuilding = false;
 
   @override
   void initState() {
@@ -96,6 +97,48 @@ class _VehicleHealthOverviewState extends State<VehicleHealthOverview>
     await Navigator.pushNamed(context, AppRouter.driveReport, arguments: run);
   }
 
+  Future<void> _rebuild() async {
+    final vehicle = widget.vehicleId;
+    if (vehicle == null || _service == null || _rebuilding) return;
+    final approved = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Rebuild this car’s reference?'),
+        content: const Text(
+          'Your recordings and previous reference will be retained. The updated model uses earlier reference drives; later drives remain separate tests. Scores may change or stay unavailable if coverage is insufficient.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Keep current'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Rebuild'),
+          ),
+        ],
+      ),
+    );
+    if (approved != true || !mounted) return;
+    setState(() => _rebuilding = true);
+    try {
+      await _service.rebuildBaseline(vehicle);
+      if (mounted) _reload();
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Reference rebuild could not finish. Restore this car’s saved drives and try again.',
+            ),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _rebuilding = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) => FutureBuilder<Map<String, dynamic>?>(
     key: ValueKey('${AccountService.instance.userId}:${widget.vehicleId}'),
@@ -154,6 +197,13 @@ class _VehicleHealthOverviewState extends State<VehicleHealthOverview>
             Map<String, dynamic>.from(d as Map),
         ],
         now: DateTime.now(),
+        latestRun: summary['latest_run'] as Map<String, dynamic>?,
+        onOpenLatestRun: summary['latest_run']?['recording_id'] is int
+            ? () => _openFinding(summary['latest_run']['recording_id'] as int)
+            : null,
+        onRebuild: _rebuilding || AccountDataService.instance.busy
+            ? null
+            : _rebuild,
       );
       if (saved == 0) {
         return Column(

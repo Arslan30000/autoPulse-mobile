@@ -55,6 +55,21 @@ class DrivingContextController extends ChangeNotifier {
     _evaluate(sample.receivedAt, freshEvidence: true);
   }
 
+  /// A CSV snapshot has no within-row acquisition order. Evaluate only after
+  /// all measurements sharing its timestamp have arrived.
+  void acceptSnapshot(List<ObdSample> samples) {
+    if (!_connected || _disposed || samples.isEmpty) return;
+    final at = samples.first.receivedAt;
+    if (samples.any((s) => s.receivedAt != at)) {
+      throw ArgumentError('Snapshot timestamps must match.');
+    }
+    _firstAttempt ??= at;
+    for (final sample in samples) {
+      _buffer.add(sample);
+    }
+    _evaluate(at, freshEvidence: true);
+  }
+
   void expire(DateTime now) {
     if (_connected && !_disposed) _evaluate(now, freshEvidence: false);
   }

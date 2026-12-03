@@ -1,0 +1,42 @@
+AutoPulseAI FYP-1 — current demonstration script, 3 December 2026
+
+Our system learns each car's observed baseline and checks for sustained
+deviations under comparable operating conditions. It does not diagnose a failed
+part or measure engine wear. A 100 means no qualifying persistent deviation in
+the assessed data; it does not certify a mechanically perfect car.
+
+MAF-capable cars retain the existing airflow regression. Without usable MAF we
+evaluate engine load from RPM, speed, throttle and acceleration. We compare
+ridge, a context median and nearest-neighbour median on checking data. The
+model and thresholds stay frozen during assessment. If learned comparisons are
+too uncertain, intervals and scores are withheld rather than forced to 100.
+
+We test whole recording days chronologically, rather than randomly splitting
+correlated rows. In this software-injection demonstration the original CSV and
+reference hashes remain unchanged. Only an in-memory copy is altered. This is
+recorded replay with synthetic injection, not a manufactured mechanical fault.
+
+For Fit we executed 174 valid cases; 34 were on one unused later drive, with
+four new detections: two step cases and two saturation cases. Results from
+reference-period replays are shown separately and are not independent accuracy.
+The untouched later Fit drive had zero events but only 7% assessable coverage,
+so the app correctly withholds its numerical health score.
+
+For Civic we executed 164 valid replay interventions. All scoring comparisons
+were unreliable and withheld, so there were no detections. No later unused
+Civic drive exists in this dataset. This verifies the abstention path, not
+Civic fault-detection success. We explicitly report that limitation.
+
+The Yaris baseline remains unchanged. Earlier 60-second MAF injections detected
+0/9 at +2 g/s, 0/9 at +4, 3/9 at +8 and 8/9 at +12. Those figures show response
+to the specified interventions, not real-fault accuracy across all cars.
+
+The app now shows the latest saved run's dated assessment and coverage. A newer
+unavailable result cannot be replaced by an older 100. Reference drives cannot
+score against themselves; daily and per-run results are separately labelled.
+
+Our contribution includes asynchronous telemetry handling, durable scoped
+recordings, chronological calibration, frozen versioned models, context-aware
+residuals, persistence and uncertainty handling. Those interacting constraints
+make this more than static sensor limits. Stronger real-fault and cross-car
+evidence remains future validation, not an achievement we claim today.

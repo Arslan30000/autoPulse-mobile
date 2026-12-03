@@ -11,11 +11,17 @@ class CalibrationHealthPanel extends StatefulWidget {
     required this.calibration,
     required this.days,
     required this.now,
+    this.onRebuild,
+    this.latestRun,
+    this.onOpenLatestRun,
   });
 
   final Map<String, dynamic> calibration;
   final List<Map<String, dynamic>> days;
   final DateTime now;
+  final VoidCallback? onRebuild;
+  final Map<String, dynamic>? latestRun;
+  final VoidCallback? onOpenLatestRun;
 
   @override
   State<CalibrationHealthPanel> createState() => _CalibrationHealthPanelState();
@@ -45,19 +51,23 @@ class _CalibrationHealthPanelState extends State<CalibrationHealthPanel> {
         .cast<int>()
         .map((pid) => signalParameter(pid).label)
         .join(', ');
+    final noReliableComparison =
+        scoreConditions.isEmpty &&
+        (widget.calibration['limited_contexts'] as List? ?? []).isNotEmpty;
     final today = _dateKey(widget.now.toLocal());
     final dates = {
       today,
       ...widget.days.map((day) => day['date'] as String),
     }.where((day) => day.compareTo(today) <= 0).toList()..sort();
-    final latestScored = dates.lastWhere(
-      (date) =>
-          widget.days.any((day) => day['date'] == date && day['score'] != null),
+    final latestRecorded = dates.lastWhere(
+      (date) => widget.days.any(
+        (day) => day['date'] == date && ((day['drive_count'] as int?) ?? 0) > 0,
+      ),
       orElse: () => today,
     );
     final selected = dates.contains(_selectedDate)
         ? _selectedDate!
-        : latestScored;
+        : latestRecorded;
     final index = dates.indexOf(selected);
     final day = widget.days.where((day) => day['date'] == selected).firstOrNull;
     final score = (day?['score'] as num?)?.toInt();
@@ -80,6 +90,12 @@ class _CalibrationHealthPanelState extends State<CalibrationHealthPanel> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
+            if (widget.latestRun case final Map<String, dynamic> latest) ...[
+              _LatestRunAssessment(run: latest, onOpen: widget.onOpenLatestRun),
+              const SizedBox(height: 16),
+              const Divider(),
+              const SizedBox(height: 16),
+            ],
             Text('Daily vehicle health', style: text.titleLarge),
             const SizedBox(height: 4),
             Text(
@@ -90,12 +106,17 @@ class _CalibrationHealthPanelState extends State<CalibrationHealthPanel> {
             ),
             if (modeled.isNotEmpty) ...[
               const SizedBox(height: 8),
-              Text('Learned ranges: $modeled'),
+              Text('Learned comparisons: $modeled'),
               if (scoreConditions.isNotEmpty)
                 Text('Score conditions: $scoreConditions'),
               const Text(
                 'Driving context uses RPM, speed, engine load and throttle.',
               ),
+              if ((widget.calibration['limited_contexts'] as List? ?? [])
+                  .isNotEmpty)
+                const Text(
+                  'Limited monitoring: some learned comparisons are too uncertain to score. Those intervals remain unassessed.',
+                ),
             ],
             const SizedBox(height: 16),
             Row(
@@ -200,7 +221,9 @@ class _CalibrationHealthPanelState extends State<CalibrationHealthPanel> {
               ),
               const SizedBox(height: 12),
               Text(
-                hasData
+                noReliableComparison
+                    ? 'Reference needs review'
+                    : hasData
                     ? 'Not enough data for a score'
                     : 'Your next drive starts here',
                 textAlign: TextAlign.center,
@@ -208,7 +231,9 @@ class _CalibrationHealthPanelState extends State<CalibrationHealthPanel> {
               ),
               const SizedBox(height: 8),
               Text(
-                hasData
+                noReliableComparison
+                    ? 'The learned comparisons are too uncertain for a daily score. Saved measurements remain available for inspection; no fault is inferred.'
+                    : hasData
                     ? 'A daily score needs at least 5 assessed minutes and 80% coverage. Missing readings and unfamiliar conditions stay unscored.'
                     : 'Save a drive to see this day’s score. Your reference is ready and stays fixed as you drive.',
                 textAlign: TextAlign.center,
@@ -250,8 +275,93 @@ class _CalibrationHealthPanelState extends State<CalibrationHealthPanel> {
               'This score tracks $signal consistency against your car’s baseline. It does not measure engine wear or rule out faults.',
               style: text.bodySmall?.copyWith(color: AppColors.textSecondary),
             ),
+            if (widget.onRebuild != null &&
+                !(widget.calibration['context_model']?.toString().startsWith(
+                      'baseline-snapshot-v2',
+                    ) ??
+                    false)) ...[
+              const SizedBox(height: 12),
+              OutlinedButton.icon(
+                onPressed: widget.onRebuild,
+                icon: const Icon(Icons.update_rounded),
+                label: const Text('Rebuild with updated model'),
+              ),
+              Text(
+                'Keeps your saved drives and previous reference. Uses available sensors without requiring MAF.',
+                style: text.bodySmall?.copyWith(color: AppColors.textSecondary),
+              ),
+            ],
           ],
         ),
+      ),
+    );
+  }
+}
+
+class _LatestRunAssessment extends StatelessWidget {
+  const _LatestRunAssessment({required this.run, this.onOpen});
+  final Map<String, dynamic> run;
+  final VoidCallback? onOpen;
+
+  @override
+  Widget build(BuildContext context) {
+    final at = DateTime.parse(run['started_at'] as String).toLocal();
+    final localizations = MaterialLocalizations.of(context);
+    final score = run['score'] as num?;
+    final status = run['status'] as String;
+    final detail = switch (status) {
+      'pending' =>
+        'Preparing this run’s assessment. An older score is not substituted.',
+      'reference' => 'Used to establish your reference, not an independent health assessment.',
+      'ready' => 'Consistency with the frozen baseline; not a mechanical-health diagnosis.',
+      _ => 'Score unavailable: this run needs 5 assessed minutes and 80% coverage with reliable comparisons.',
+    };
+    final text = Theme.of(context).textTheme;
+    return Semantics(
+      container: true,
+      liveRegion: true,
+      child: Column(
+        key: const ValueKey('latest-run-health'),
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text('Latest saved run', style: text.titleMedium),
+          const SizedBox(height: 4),
+          Text(
+            '${localizations.formatMediumDate(at)} · '
+            '${localizations.formatTimeOfDay(TimeOfDay.fromDateTime(at))}',
+            style: text.bodySmall?.copyWith(color: AppColors.textSecondary),
+          ),
+          const SizedBox(height: 10),
+          Text(
+            score != null
+                ? '${score.round()} / 100'
+                : switch (status) {
+                    'pending' => 'Assessment pending',
+                    'reference' => 'Reference drive',
+                    _ => 'Score unavailable',
+                  },
+            style: text.headlineSmall,
+          ),
+          const SizedBox(height: 6),
+          Text(detail, style: text.bodyMedium),
+          if (status != 'pending' && status != 'reference') ...[
+            const SizedBox(height: 8),
+            Text(
+              '${_duration((run['assessed_seconds'] as num?) ?? 0)} assessed · '
+              '${(((run['coverage'] as num?) ?? 0) * 100).round()}% coverage',
+              style: text.bodySmall?.copyWith(color: AppColors.textSecondary),
+            ),
+          ],
+          if (onOpen != null)
+            Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: TextButton.icon(
+                onPressed: onOpen,
+                icon: const Icon(Icons.insights_outlined),
+                label: const Text('View latest run'),
+              ),
+            ),
+        ],
       ),
     );
   }
