@@ -16,6 +16,7 @@ import 'diagnostic_scorer.dart';
 import 'vehicle_health_summary.dart';
 import 'vehicle_calibration.dart';
 import 'daily_health.dart';
+import 'baseline_context.dart';
 
 Map<String, dynamic> diagnosticScan(DtcMonitor monitor, DateTime since) {
   final milAt = monitor.milReadAt;
@@ -227,20 +228,16 @@ class VehicleDiagnostics extends ChangeNotifier {
     error = null;
     notifyListeners();
     try {
-      var cursor = 0;
-      while (_owner() == owner) {
-        final runs = await store.listRecordings(
-          owner,
-          beforeId: cursor,
-          limit: 25,
-          ascending: true,
-        );
-        if (runs.isEmpty) break;
-        for (final run in runs) {
-          if (_owner() != owner) return;
-          if (run.endedAt != null) await evaluate(run.id);
-        }
-        cursor = runs.last.id;
+      final ordered = await (await store.database).query(
+        'sessions',
+        columns: ['id'],
+        where: 'owner_id IS ? AND ended_at IS NOT NULL',
+        whereArgs: [owner],
+        orderBy: 'julianday(started_at), id',
+      );
+      for (final row in ordered) {
+        if (_owner() != owner) return;
+        await evaluate(row['id'] as int);
       }
     } catch (e) {
       debugPrint('Diagnostic history check failed: ${e.runtimeType}');
@@ -263,6 +260,117 @@ class VehicleDiagnostics extends ChangeNotifier {
       }
       notifyListeners();
     });
+  }
+
+  /// Explicit, local policy upgrade. Raw recordings and the previous reference
+  /// are retained; later assessment drives cannot be reused as training data.
+  Future<void> rebuildBaseline(String vehicleId) async {
+    final owner = _owner();
+    final rebuilding = _queue.then((_) async {
+      if (_owner() != owner || _restoringOwner != null) {
+        throw StateError('Wait for account restoration before rebuilding.');
+      }
+      final db = await store.database;
+      await db.transaction((tx) async {
+        final vehicles = await tx.rawQuery(
+          '''SELECT id FROM local_vehicles
+          WHERE owner_id IS ? AND (id = ? OR source_id = ?)''',
+          [owner, vehicleId, vehicleId],
+        );
+        if (vehicles.length != 1) {
+          throw StateError('Select a car in this account.');
+        }
+        final localId = vehicles.single['id'];
+        final key = '${owner ?? 'offline'}:$localId';
+        final states = await tx.query(
+          'diagnostic_calibrations',
+          where: 'vehicle_key = ?',
+          whereArgs: [key],
+        );
+        if (states.isEmpty) return;
+        final old = jsonDecode(states.single['payload'] as String) as Map;
+        final refs = await tx.query(
+          'diagnostic_references',
+          where: 'vehicle_key = ?',
+          whereArgs: [key],
+        );
+        if (refs.isEmpty || old['state'] != 'frozen') return;
+        final sourceIds = (old['source_sessions'] as List? ?? [])
+            .map((id) => int.tryParse('$id'))
+            .whereType<int>()
+            .toList();
+        if (sourceIds.isEmpty) {
+          throw StateError('The reference source history is unavailable.');
+        }
+        final sourceRuns = await tx.query(
+          'sessions',
+          columns: ['id', 'ended_at'],
+          where: 'owner_id IS ? AND vehicle_id = ?',
+          whereArgs: [owner, localId],
+        );
+        final ends =
+            sourceRuns
+                .where(
+                  (r) => sourceIds.contains(r['id']) && r['ended_at'] != null,
+                )
+                .map((r) => DateTime.parse(r['ended_at'] as String).toUtc())
+                .toList()
+              ..sort();
+        if (ends.length != sourceIds.length) {
+          throw StateError('Restore the reference drives before rebuilding.');
+        }
+        final previous = await tx.rawQuery(
+          '''SELECT d.* FROM diagnostic_results d
+          JOIN sessions s ON d.session_id = s.id WHERE s.owner_id IS ? AND s.vehicle_id = ?''',
+          [owner, localId],
+        );
+        final history = [
+          ...old['reference_history'] as List? ?? [],
+          {
+            'archived_at': _clock().toUtc().toIso8601String(),
+            'state': {...old}..remove('reference_history'),
+            'reference': refs.single,
+            'reports': previous,
+          },
+        ];
+        final fresh = {
+          ...emptyCalibration(),
+          'reference_history': history,
+          'training_cutoff': ends.last.toIso8601String(),
+          'reference_version': refs.single['version'],
+        };
+        if (_owner() != owner) {
+          throw StateError('Account changed during rebuild.');
+        }
+        await tx.update(
+          'diagnostic_calibrations',
+          {'payload': jsonEncode(fresh)},
+          where: 'vehicle_key = ?',
+          whereArgs: [key],
+        );
+        await tx.delete(
+          'diagnostic_calibration_runs',
+          where: 'vehicle_key = ?',
+          whereArgs: [key],
+        );
+        for (final row in previous) {
+          await tx.delete(
+            'diagnostic_results',
+            where: 'session_id = ?',
+            whereArgs: [row['session_id']],
+          );
+        }
+        if (_owner() != owner) {
+          throw StateError('Account changed during rebuild.');
+        }
+      });
+    });
+    _queue = rebuilding.then<void>(
+      (_) {},
+      onError: (Object _, StackTrace _) {},
+    );
+    await rebuilding;
+    await refresh();
   }
 
   bool _visible(ObdRecording run, String? owner) =>
@@ -334,12 +442,18 @@ class VehicleDiagnostics extends ChangeNotifier {
     final previous = cached.isEmpty
         ? null
         : jsonDecode(cached.single['payload'] as String) as Map;
-    final vehicle = run.vehicle;
-    final isYaris =
-        vehicle?.make.toLowerCase() == 'toyota' &&
-        vehicle!.model.toLowerCase().contains('yaris');
-    final adaptive = !isYaris && (!frozen || calibration['score_pid'] != null);
-    final cacheSchema = adaptive ? 3 : 2;
+    final legacy =
+        frozen &&
+        !(calibration['context_model']?.toString().startsWith(
+              'baseline-snapshot-v2',
+            ) ??
+            false);
+    final adaptive = !legacy || calibration['score_pid'] != null;
+    final cacheSchema = legacy
+        ? adaptive
+              ? 3
+              : 2
+        : 4;
     // A late restore of an older drive changes the input to later calibration.
     final historyKey = historyPrefix == null
         ? null
@@ -379,12 +493,38 @@ class VehicleDiagnostics extends ChangeNotifier {
       samples.addAll(page.map((recorded) => recorded.sample));
       cursor = page.last.id;
     }
-    final evaluator =
-        contextOverride ??
-        (isYaris ? await _evaluator : const RulesContextEvaluator());
+    final hasMaf = samples.any(
+      (s) =>
+          s.parameter == ObdParameter.maf &&
+          s.status == ObdSampleStatus.valid &&
+          s.value != null &&
+          s.value!.isFinite &&
+          s.value! >= 0 &&
+          s.value! <= 655.35,
+    );
+    final previousProfile =
+        calibration['context_model']?.toString().startsWith(
+              'baseline-snapshot-v2',
+            ) ==
+            true
+        ? calibration['context_model'] as String
+        : null;
+    // Presence establishes capability, not calibration readiness. A short first
+    // trace cannot permanently hide MAF discovered while still collecting.
+    final load = frozen && previousProfile != null
+        ? previousProfile.endsWith('-load')
+        : hasMaf
+        ? false
+        : previousProfile?.endsWith('-load') ?? true;
+    final evaluator = legacy
+        ? contextOverride ??
+              (adaptive ? const RulesContextEvaluator() : await _evaluator)
+        : BaselineContextEvaluator(load: load);
     // Keep parsing, feature replay and fitting off the Flutter UI isolate.
     final timer = Stopwatch()..start();
-    final contextVersion = adaptive
+    final contextVersion = !legacy
+        ? evaluator.version
+        : adaptive
         ? '${evaluator.version}-sparse-v1'
         : evaluator.version;
     final compatible =
@@ -392,7 +532,7 @@ class VehicleDiagnostics extends ChangeNotifier {
     final analysis = await compute(_runDiagnostics, (
       samples,
       evaluator,
-      compatible && !wasReference ? models : <String, dynamic>{},
+      frozen && compatible && !wasReference ? models : <String, dynamic>{},
       adaptive,
     ));
     timer.stop();
@@ -420,14 +560,24 @@ class VehicleDiagnostics extends ChangeNotifier {
         run.ownerId == owner &&
         run.syncState == RecordingSyncState.synced &&
         gate == 'unverified';
+    final cachedOrImported =
+        owner != null &&
+        run.ownerId == owner &&
+        gate == 'unverified' &&
+        (run.adapterName == 'CSV import' ||
+            run.syncState == RecordingSyncState.synced);
     final deferred =
         !uploadedHistory && owner != null && _restoringOwner == owner;
     if (!frozen &&
-        (gate == 'clean' || historicalEligible) &&
+        (gate == 'clean' || historicalEligible || cachedOrImported) &&
         !deferred &&
         run.vehicle?.id != null &&
         ordered &&
         samples.isNotEmpty &&
+        (calibration['training_cutoff'] == null ||
+            !samples.last.receivedAt.isAfter(
+              DateTime.parse(calibration['training_cutoff'] as String),
+            )) &&
         !samples.last.receivedAt.isAfter(now)) {
       final first = samples.first.receivedAt;
       final last = samples.last.receivedAt;
@@ -436,7 +586,9 @@ class VehicleDiagnostics extends ChangeNotifier {
         'session_id': id,
         'cloud_id': run.cloudId,
         'dtc_gate': gate,
-        'source': uploadedHistory ? 'uploaded_history' : 'phone_recording',
+        'source': uploadedHistory || cachedOrImported
+            ? 'uploaded_history'
+            : 'phone_recording',
         'started_at': first.toUtc().toIso8601String(),
         'ended_at': last.toUtc().toIso8601String(),
         'day':
@@ -466,13 +618,25 @@ class VehicleDiagnostics extends ChangeNotifier {
         now,
       ));
       calibration = result.$1;
+      if (calibrationRows.isNotEmpty) {
+        final oldState =
+            jsonDecode(calibrationRows.single['payload'] as String) as Map;
+        if (oldState['reference_history'] != null) {
+          calibration['reference_history'] = oldState['reference_history'];
+        }
+        if (oldState['training_cutoff'] != null) {
+          calibration['training_cutoff'] = oldState['training_cutoff'];
+        }
+      }
       updated = result.$2;
-      if (updated != null && uploadedHistory) {
+      if (updated != null && (uploadedHistory || cachedOrImported)) {
         // A deterministic chronological prefix supplies the reference. Later
         // uploaded drives are assessment data, not additional training.
         calibration['frozen_at'] = last.toUtc().toIso8601String();
         calibration['prepared_at'] = now.toUtc().toIso8601String();
-        calibration['origin'] = 'uploaded_history';
+        calibration['origin'] = run.adapterName == 'CSV import'
+            ? 'csv_history'
+            : 'uploaded_history';
       }
       if (updated != null) {
         calibration['reference_id'] = sha256
@@ -532,6 +696,7 @@ class VehicleDiagnostics extends ChangeNotifier {
       ),
       'reference_version': nextVersion,
       'calibration_schema': cacheSchema,
+      if (!legacy) 'baseline_profile': load ? 'engine_load' : 'airflow',
       'uploaded_history': uploadedHistory,
       'history_prefix': ?historyKey,
       'restore_deferred': deferred,
@@ -556,7 +721,7 @@ class VehicleDiagnostics extends ChangeNotifier {
           ? 'Needs review'
           : hasCoverage
           ? 'Checked'
-          : models.isEmpty
+          : !frozen || models.isEmpty
           ? 'Learning baseline'
           : 'Insufficient data',
     });
@@ -615,7 +780,7 @@ class VehicleDiagnostics extends ChangeNotifier {
     final key = '${owner ?? 'offline'}:$localId';
     final rows = await db.rawQuery(
       '''
-      SELECT s.id, s.started_at, d.payload, ? AS vehicle_key FROM sessions s
+      SELECT s.id, s.started_at, s.ended_at, d.payload, ? AS vehicle_key FROM sessions s
       LEFT JOIN diagnostic_results d ON d.session_id = s.id
       WHERE s.vehicle_id = ? AND s.owner_id IS ? AND s.ended_at IS NOT NULL
       ORDER BY julianday(s.started_at) DESC, s.id DESC
@@ -664,6 +829,11 @@ class VehicleDiagnostics extends ChangeNotifier {
             ],
             'calibration': calibration,
             'daily_health': daily,
+            'latest_run': summarizeLatestRunHealth(
+              rows,
+              calibration['state'] == 'frozen' ? version : 0,
+              _clock(),
+            ),
           }
         : null;
   }
@@ -685,14 +855,19 @@ class VehicleDiagnostics extends ChangeNotifier {
         report['vehicle_key'] != _referenceKey(run)) {
       return {};
     }
-    final evaluator =
-        contextOverride ??
-        (run.vehicle?.make.toLowerCase() == 'toyota' &&
-                run.vehicle!.model.toLowerCase().contains('yaris')
-            ? await _evaluator
-            : const RulesContextEvaluator());
-    final sparse = report['calibration_schema'] == 3;
-    final contextVersion = sparse
+    final evaluator = report['calibration_schema'] == 4
+        ? BaselineContextEvaluator(
+            load: report['baseline_profile'] == 'engine_load',
+          )
+        : contextOverride ??
+              (report['calibration_schema'] == 3
+                  ? const RulesContextEvaluator()
+                  : await _evaluator);
+    final sparse =
+        report['calibration_schema'] == 3 || report['calibration_schema'] == 4;
+    final contextVersion = report['calibration_schema'] == 4
+        ? evaluator.version
+        : sparse
         ? '${evaluator.version}-sparse-v1'
         : evaluator.version;
     final db = await store.database;

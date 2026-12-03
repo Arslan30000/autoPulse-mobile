@@ -3,12 +3,77 @@ import 'dart:math' as math;
 
 import 'diagnostic_scorer.dart';
 
-/// Daily scores describe consistency with a frozen MAF reference. They do not
+/// Scores describe consistency with a frozen sensor reference. They do not
 /// estimate remaining engine life or prove that the calibration car was healthy.
 const dailyHealthMinimumAssessedSeconds = 300;
 const dailyHealthMinimumCoverage = .8;
 
 typedef _Interval = (int, int);
+
+/// Latest completed run, including an unavailable result. Never fall back to an
+/// older reassuring score. The caller scopes rows to one account and vehicle.
+/// Uses the same duration/coverage policy as daily scoring, over the whole run
+/// even when it crosses midnight. Reference recordings never score themselves.
+Map<String, dynamic>? summarizeLatestRunHealth(
+  Iterable<Map<String, Object?>> rows,
+  int frozenVersion,
+  DateTime now,
+) {
+  final ordered =
+      rows.where((r) {
+        final at = DateTime.tryParse(r['started_at']?.toString() ?? '');
+        return at != null && !at.isAfter(now);
+      }).toList()..sort((a, b) {
+        final order = DateTime.parse(b['started_at'] as String)
+            .compareTo(DateTime.parse(a['started_at'] as String));
+        return order != 0 ? order : (b['id'] as int).compareTo(a['id'] as int);
+      });
+  if (ordered.isEmpty) return null;
+  final row = ordered.first;
+  final result = <String, dynamic>{
+    'recording_id': row['id'],
+    'started_at': row['started_at'],
+    'ended_at': row['ended_at'],
+    'score': null,
+    'assessed_seconds': 0.0,
+    'total_seconds': 0.0,
+    'event_seconds': 0.0,
+    'coverage': 0.0,
+    'status': 'pending',
+    'reference_version': frozenVersion,
+  };
+  Map? report;
+  try {
+    final raw = row['payload'];
+    report = raw is String ? jsonDecode(raw) as Map? : raw as Map?;
+  } on FormatException {
+    return result;
+  } on TypeError {
+    return result;
+  }
+  if (report == null ||
+      row['vehicle_key'] == null ||
+      report['vehicle_key'] != row['vehicle_key']) {
+    return result;
+  }
+  if (report['reference'] == true) {
+    return {...result, 'status': 'reference'};
+  }
+  if (frozenVersion <= 0 ||
+      report['calibration_phase'] != 'frozen' ||
+      report['reference_version'] != frozenVersion) {
+    return result;
+  }
+  // Reuse daily evidence validation and interval union, then aggregate across
+  // local date boundaries so a midnight crossing cannot change a run's score.
+  final days = summarizeDailyHealth([row], frozenVersion, now);
+  double sum(String key) =>
+      days.fold<double>(0, (total, d) => total + (d[key] as num).toDouble());
+  final assessed = sum('assessed_seconds');
+  final total = sum('total_seconds');
+  final events = sum('event_seconds');
+  return {...result, ..._assessment(total, assessed, events)};
+}
 
 /// Captures duration evidence once, while replaying a completed recording.
 ///
@@ -149,12 +214,20 @@ Map<String, dynamic> _summarizeDay(String date, _DayEvidence day, int version) {
   final total = _seconds(day.total);
   final assessed = _seconds(day.assessed);
   final events = _seconds(_intersect(day.events, day.assessed));
+  return {
+    'date': date,
+    ..._assessment(total, assessed, events),
+    'drive_count': day.sessions.length,
+    'reference_version': version,
+  };
+}
+
+Map<String, dynamic> _assessment(double total, double assessed, double events) {
   final coverage = total == 0 ? 0.0 : assessed / total;
   final ready =
       assessed >= dailyHealthMinimumAssessedSeconds &&
       coverage >= dailyHealthMinimumCoverage;
   return {
-    'date': date,
     'score': ready
         ? (100 * (1 - events / assessed)).round().clamp(0, 100)
         : null,
@@ -162,9 +235,7 @@ Map<String, dynamic> _summarizeDay(String date, _DayEvidence day, int version) {
     'total_seconds': total,
     'coverage': coverage,
     'event_seconds': events,
-    'drive_count': day.sessions.length,
     'status': total == 0 ? 'no_drives' : (ready ? 'ready' : 'insufficient'),
-    'reference_version': version,
   };
 }
 
