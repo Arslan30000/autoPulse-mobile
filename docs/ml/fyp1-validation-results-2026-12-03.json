@@ -1,0 +1,325 @@
+{
+  "date": "2026-12-03",
+  "simulation_only": true,
+  "protocol": "First chronological prefix passing unchanged production gates. Freeze models and thresholds before any intervention. Replay every existing run; only strictly later unused runs are independent assessment. Reference/history replays test software response only. All cases predefined; invalid cases skipped without clipping. No tuning on injections; no synthetic rows train the model.",
+  "code_hashes": {
+    "tool/validation/recording_injection_test.dart": "1e32b835fc6f1b9f12b4b730fa285963e3ea2a50680d1607839fc732ef3dab4f",
+    "lib/services/diagnostics/baseline_context.dart": "708ea126df70d94074b4aec0df2b27b3c3237591dd5449eb0115795ee084eae2",
+    "lib/services/diagnostics/diagnostic_scorer.dart": "f62f15dfebb31427c24444d1208b1114b7f253c24aab1166f306334623e23caf",
+    "lib/services/diagnostics/vehicle_calibration.dart": "793d40cf28db22cca33d83e931ffca3b78e5f5ad4198320376b4ea67a27416be",
+    "lib/services/diagnostics/daily_health.dart": "470e95aa31a1ae913a99ddb4e653949946cd183ca7a09b3d551a65c5d761cb89"
+  },
+  "fit": {
+    "run_count": 8,
+    "independent_run_count": 1,
+    "models": {
+      "idling:ordinary": {
+        "method": "nearest_neighbors",
+        "threshold": 10.0,
+        "checking_mae": 2.0823571428571435,
+        "score_eligible": true,
+        "checking_mae_ridge": 3.6367436753896407,
+        "checking_mae_median": 2.165952380952381,
+        "checking_mae_nearest_neighbors": 2.0823571428571435
+      },
+      "cityCruising:ordinary": {
+        "method": "nearest_neighbors",
+        "threshold": 55.686,
+        "checking_mae": 13.603120567375887,
+        "score_eligible": false,
+        "checking_mae_ridge": 18.093215637986305,
+        "checking_mae_median": 24.608560283687932,
+        "checking_mae_nearest_neighbors": 13.60312056737589
+      }
+    },
+    "all_counts": {
+      "defined": 336,
+      "executed": 174,
+      "skipped": 162,
+      "skipped_reasons": {
+        "skipped_outside_run": 100,
+        "skipped_invalid_values": 60,
+        "skipped_no_change": 2
+      },
+      "new_detections": 22,
+      "zero_supported_windows": 125,
+      "at_least_three_supported_windows": 33,
+      "by_pattern": {
+        "shift": {
+          "executed": 91,
+          "detected": 9
+        },
+        "ramp": {
+          "executed": 17,
+          "detected": 4
+        },
+        "dropout": {
+          "executed": 17,
+          "detected": 0
+        },
+        "stuck": {
+          "executed": 15,
+          "detected": 1
+        },
+        "saturation_low": {
+          "executed": 17,
+          "detected": 4
+        },
+        "saturation_high": {
+          "executed": 17,
+          "detected": 4
+        }
+      }
+    },
+    "independent_counts": {
+      "defined": 42,
+      "executed": 34,
+      "skipped": 8,
+      "skipped_reasons": {
+        "skipped_invalid_values": 8
+      },
+      "new_detections": 4,
+      "zero_supported_windows": 20,
+      "at_least_three_supported_windows": 9,
+      "by_pattern": {
+        "shift": {
+          "executed": 18,
+          "detected": 2
+        },
+        "ramp": {
+          "executed": 4,
+          "detected": 0
+        },
+        "dropout": {
+          "executed": 3,
+          "detected": 0
+        },
+        "stuck": {
+          "executed": 3,
+          "detected": 0
+        },
+        "saturation_low": {
+          "executed": 3,
+          "detected": 1
+        },
+        "saturation_high": {
+          "executed": 3,
+          "detected": 1
+        }
+      }
+    },
+    "replay_counts": {
+      "defined": 294,
+      "executed": 140,
+      "skipped": 154,
+      "skipped_reasons": {
+        "skipped_outside_run": 100,
+        "skipped_invalid_values": 52,
+        "skipped_no_change": 2
+      },
+      "new_detections": 18,
+      "zero_supported_windows": 105,
+      "at_least_three_supported_windows": 24,
+      "by_pattern": {
+        "shift": {
+          "executed": 73,
+          "detected": 7
+        },
+        "ramp": {
+          "executed": 13,
+          "detected": 4
+        },
+        "dropout": {
+          "executed": 14,
+          "detected": 0
+        },
+        "stuck": {
+          "executed": 12,
+          "detected": 1
+        },
+        "saturation_low": {
+          "executed": 14,
+          "detected": 3
+        },
+        "saturation_high": {
+          "executed": 14,
+          "detected": 3
+        }
+      }
+    },
+    "latest_run": {
+      "run": "fit-run-08",
+      "role": "independent_later_run",
+      "windows": 572,
+      "scored_windows": 41,
+      "mae_pp": 2.5156341463414633,
+      "events": 0,
+      "assessment": {
+        "score": null,
+        "assessed_seconds": 200.565,
+        "total_seconds": 2855.565,
+        "event_seconds": 0.0,
+        "coverage": 0.07023653812818129,
+        "status": "insufficient",
+        "reference_version": 1
+      },
+      "deployed_score": null,
+      "deployed_status": "insufficient"
+    }
+  },
+  "civic": {
+    "run_count": 6,
+    "independent_run_count": 0,
+    "models": {
+      "cityCruising:ordinary": {
+        "method": "nearest_neighbors",
+        "threshold": 53.333,
+        "checking_mae": 7.963301075268817,
+        "score_eligible": false,
+        "checking_mae_ridge": 11.019617959759229,
+        "checking_mae_median": 19.54038709677421,
+        "checking_mae_nearest_neighbors": 7.963301075268818
+      },
+      "highwayCruising:ordinary": {
+        "method": "nearest_neighbors",
+        "threshold": 47.45099999999999,
+        "checking_mae": 13.766249999999998,
+        "score_eligible": false,
+        "checking_mae_ridge": 15.781642573064339,
+        "checking_mae_median": 17.075125,
+        "checking_mae_nearest_neighbors": 13.766249999999994
+      }
+    },
+    "all_counts": {
+      "defined": 252,
+      "executed": 164,
+      "skipped": 88,
+      "skipped_reasons": {
+        "skipped_invalid_values": 22,
+        "skipped_outside_run": 66
+      },
+      "new_detections": 0,
+      "zero_supported_windows": 164,
+      "at_least_three_supported_windows": 0,
+      "by_pattern": {
+        "shift": {
+          "executed": 94,
+          "detected": 0
+        },
+        "ramp": {
+          "executed": 18,
+          "detected": 0
+        },
+        "dropout": {
+          "executed": 13,
+          "detected": 0
+        },
+        "stuck": {
+          "executed": 13,
+          "detected": 0
+        },
+        "saturation_low": {
+          "executed": 13,
+          "detected": 0
+        },
+        "saturation_high": {
+          "executed": 13,
+          "detected": 0
+        }
+      }
+    },
+    "independent_counts": {
+      "defined": 0,
+      "executed": 0,
+      "skipped": 0,
+      "skipped_reasons": {},
+      "new_detections": 0,
+      "zero_supported_windows": 0,
+      "at_least_three_supported_windows": 0,
+      "by_pattern": {
+        "shift": {
+          "executed": 0,
+          "detected": 0
+        },
+        "ramp": {
+          "executed": 0,
+          "detected": 0
+        },
+        "dropout": {
+          "executed": 0,
+          "detected": 0
+        },
+        "stuck": {
+          "executed": 0,
+          "detected": 0
+        },
+        "saturation_low": {
+          "executed": 0,
+          "detected": 0
+        },
+        "saturation_high": {
+          "executed": 0,
+          "detected": 0
+        }
+      }
+    },
+    "replay_counts": {
+      "defined": 252,
+      "executed": 164,
+      "skipped": 88,
+      "skipped_reasons": {
+        "skipped_invalid_values": 22,
+        "skipped_outside_run": 66
+      },
+      "new_detections": 0,
+      "zero_supported_windows": 164,
+      "at_least_three_supported_windows": 0,
+      "by_pattern": {
+        "shift": {
+          "executed": 94,
+          "detected": 0
+        },
+        "ramp": {
+          "executed": 18,
+          "detected": 0
+        },
+        "dropout": {
+          "executed": 13,
+          "detected": 0
+        },
+        "stuck": {
+          "executed": 13,
+          "detected": 0
+        },
+        "saturation_low": {
+          "executed": 13,
+          "detected": 0
+        },
+        "saturation_high": {
+          "executed": 13,
+          "detected": 0
+        }
+      }
+    },
+    "latest_run": {
+      "run": "civic-run-06",
+      "role": "reference_period_replay",
+      "windows": 185,
+      "scored_windows": 0,
+      "mae_pp": null,
+      "events": 0,
+      "assessment": {
+        "score": null,
+        "assessed_seconds": 0.0,
+        "total_seconds": 924.094,
+        "event_seconds": 0.0,
+        "coverage": 0.0,
+        "status": "insufficient",
+        "reference_version": 1
+      },
+      "deployed_score": null,
+      "deployed_status": "reference"
+    }
+  },
+  "publication_note": "Aggregate non-identifying validation evidence only. Trip timestamps, source file fingerprints, source paths, model fingerprints and raw samples remain in the private local audit."
+}
