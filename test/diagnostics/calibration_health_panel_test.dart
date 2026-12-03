@@ -48,6 +48,7 @@ void main() {
     List<Map<String, dynamic>>? data,
     double scale = 1,
     GlobalKey? capture,
+    Map<String, dynamic>? latest,
   }) => MaterialApp(
     debugShowCheckedModeBanner: false,
     theme: AppTheme.darkTheme,
@@ -63,6 +64,8 @@ void main() {
               calibration: calibration,
               days: data ?? days,
               now: now,
+              onRebuild: () {},
+              latestRun: latest,
             ),
           ),
         ),
@@ -86,7 +89,7 @@ void main() {
     expect(find.text('Your next drive starts here'), findsOneWidget);
     expect(find.text('100'), findsNothing);
   });
-  testWidgets('shows the latest saved score when today has no score', (
+  testWidgets('shows the latest recorded day when today has no drive', (
     tester,
   ) async {
     await tester.pumpWidget(
@@ -97,14 +100,101 @@ void main() {
     await tester.pump();
     expect(find.text('Your next drive starts here'), findsOneWidget);
   });
+  testWidgets('newer unassessable run never falls back to an older 100', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      panel(
+        frozen,
+        data: [
+          {
+            ...days.first,
+            'score': null,
+            'assessed_seconds': 20,
+            'coverage': .07,
+          },
+          days.last,
+        ],
+        latest: {
+          'started_at': '2026-11-22T10:00:00Z',
+          'status': 'insufficient',
+          'score': null,
+          'assessed_seconds': 20.0,
+          'coverage': .07,
+        },
+      ),
+    );
+    expect(find.byKey(const ValueKey('latest-run-health')), findsOneWidget);
+    expect(find.text('Score unavailable'), findsOneWidget);
+    expect(find.text('100'), findsNothing);
+    expect(find.text('Not enough data for a score'), findsOneWidget);
+    await tester.tap(find.byTooltip('Previous recorded day'));
+    await tester.pump();
+    expect(find.text('100'), findsOneWidget);
+    expect(find.text('Score unavailable'), findsOneWidget);
+  });
+  testWidgets(
+    'an entirely uncertain reference shows review instead of health',
+    (tester) async {
+      await tester.pumpWidget(
+        panel(
+          {
+            ...frozen,
+            'context_model': 'baseline-snapshot-v2-load',
+            'score_pid': 4,
+            'modeled_pids': [4],
+            'score_contexts': <String>[],
+            'limited_contexts': ['cityCruising:ordinary'],
+          },
+          data: [
+            {
+              'date': '2026-11-22',
+              'score': null,
+              'assessed_seconds': 0,
+              'coverage': 0,
+              'event_seconds': 0,
+              'drive_count': 1,
+            },
+          ],
+        ),
+      );
+      expect(find.text('Reference needs review'), findsOneWidget);
+      expect(find.text('100'), findsNothing);
+      expect(find.text('Rebuild with updated model'), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
   testWidgets('phone/tablet and large text do not overflow', (tester) async {
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
     for (final width in [320.0, 390.0, 800.0]) {
       tester.view.physicalSize = Size(width, 1200);
-      for (final state in [collecting, frozen]) {
-        await tester.pumpWidget(panel(state, scale: 1.6));
+      for (final state in [
+        collecting,
+        frozen,
+        {
+          ...frozen,
+          'context_model': 'baseline-snapshot-v2-load',
+          'score_pid': 4,
+          'modeled_pids': [4],
+          'score_contexts': ['idling:ordinary'],
+          'limited_contexts': ['cityCruising:ordinary'],
+        },
+      ]) {
+        await tester.pumpWidget(
+          panel(
+            state,
+            scale: 1.6,
+            latest: {
+              'started_at': '2026-11-22T10:00:00Z',
+              'status': 'insufficient',
+              'score': null,
+              'assessed_seconds': 20.0,
+              'coverage': .07,
+            },
+          ),
+        );
         await tester.pumpAndSettle();
         expect(tester.takeException(), isNull);
       }
@@ -148,9 +238,32 @@ void main() {
       addTearDown(tester.view.resetDevicePixelRatio);
       for (final width in [390.0, 800.0]) {
         tester.view.physicalSize = Size(width, 1100);
-        for (final state in [collecting, frozen]) {
+        for (final state in [
+          collecting,
+          frozen,
+          {
+            ...frozen,
+            'context_model': 'baseline-snapshot-v2-load',
+            'score_pid': 4,
+            'modeled_pids': [4],
+            'score_contexts': ['idling:ordinary'],
+            'limited_contexts': ['cityCruising:ordinary'],
+          },
+        ]) {
           final key = GlobalKey();
-          await tester.pumpWidget(panel(state, capture: key));
+          await tester.pumpWidget(
+            panel(
+              state,
+              capture: key,
+              latest: {
+                'started_at': '2026-11-22T10:00:00Z',
+                'status': state['score_pid'] == 4 ? 'insufficient' : 'ready',
+                'score': state['score_pid'] == 4 ? null : 98,
+                'assessed_seconds': state['score_pid'] == 4 ? 200.0 : 1800.0,
+                'coverage': state['score_pid'] == 4 ? .07 : .95,
+              },
+            ),
+          );
           await tester.pumpAndSettle();
           final boundary =
               key.currentContext!.findRenderObject()! as RenderRepaintBoundary;
@@ -159,8 +272,9 @@ void main() {
             final bytes = await img.toByteData(format: ui.ImageByteFormat.png);
             final dir = Directory('build/calibration-previews');
             await dir.create(recursive: true);
-            await File('${dir.path}/${state['state']}-${width.round()}.png')
-                .writeAsBytes(bytes!.buffer.asUint8List());
+            await File(
+              '${dir.path}/${state['baseline_profile'] ?? state['score_pid'] ?? state['state']}-${width.round()}.png',
+            ).writeAsBytes(bytes!.buffer.asUint8List());
             img.dispose();
           });
         }
