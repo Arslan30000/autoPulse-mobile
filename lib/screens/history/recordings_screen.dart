@@ -243,13 +243,16 @@ class _RecordingsScreenState extends State<RecordingsScreen> {
             owner,
           );
           ids.add(id);
-          unawaited(VehicleDiagnostics.instance?.evaluate(id));
         } on FormatException catch (error) {
           errors.add('${file.name}: ${error.message}');
         } catch (_) {
           errors.add('${file.name}: Could not save this recording.');
         }
       }
+      // File-picker order is not recording chronology. Prepare the complete
+      // batch before allowing any new reference to freeze.
+      if (AccountService.instance.userId != owner) return;
+      await VehicleDiagnostics.instance?.refresh();
       if (mounted) await _load();
       var uploaded = 0;
       for (final id in ids) {
