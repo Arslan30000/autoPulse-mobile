@@ -1,5 +1,10 @@
 # FYP-1 finalization
 
+**Health-screen update — 1.1.10+13:** the consistency card, live driving context and diagnostic
+graphs remain, with car/run selection. A score of 100 is green. The four detail
+menus are removed and background refresh retains graph selection/zoom. See
+[the current health-screen notes](health-final-2026-12-03.md).
+
 **Current update — 3 December 2026, 1.1.6+9:** the latest saved run is explicitly
 shown without falling back to an older score. Expanded offline Fit/Civic
 injections and their limitations are documented in
