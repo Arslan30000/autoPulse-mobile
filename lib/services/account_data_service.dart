@@ -53,6 +53,11 @@ class AccountDataService extends ChangeNotifier with WidgetsBindingObserver {
       resolvedOwner = null;
       accountCloudBytes = null;
       cloudReservedBytes = null;
+      message = null;
+      syncError = null;
+      restoredSamples = 0;
+      restoreTotalSamples = 0;
+      notifyListeners();
       try {
         await ObdController.instance.disconnect();
         ObdController.instance.diagnostics.reset();
@@ -244,13 +249,15 @@ class AccountDataService extends ChangeNotifier with WidgetsBindingObserver {
           }
           before = page.last.id;
         }
-        final ids = await (await store.database).query(
-          'sessions',
-          columns: ['cloud_id'],
-          where: 'owner_id = ?',
-          whereArgs: [owner],
+        final localRuns = await (await store.database).rawQuery(
+          'SELECT s.id,s.cloud_id,s.started_at,s.ended_at,'
+          'COALESCE(v.source_id,v.id) AS car_id,'
+          '(SELECT COUNT(*) FROM samples x WHERE x.session_id=s.id) AS sample_count '
+          'FROM sessions s JOIN local_vehicles v ON s.vehicle_id=v.id '
+          'WHERE s.owner_id=? AND v.owner_id=?',
+          [owner, owner],
         );
-        final existing = ids.map((r) => r['cloud_id']).toSet();
+        final existing = {for (final r in localRuns) r['cloud_id']: r};
         final restorer = RecordingRestoreService(
           store: store,
           cloud: SupabaseRecordingRepository(
@@ -259,6 +266,7 @@ class AccountDataService extends ChangeNotifier with WidgetsBindingObserver {
             compressed: true,
           ),
         );
+        // List the complete manifest before selecting any calibration prefix.
         final history = <Map<String, dynamic>>[];
         for (var offset = 0; ; offset += 50) {
           final page = await client
@@ -272,49 +280,65 @@ class AccountDataService extends ChangeNotifier with WidgetsBindingObserver {
               .timeout(const Duration(seconds: 15));
           _check(owner);
           history.addAll(page);
-          for (final run in page) {
-            if (existing.contains(run['id'])) continue;
-            message = 'Restoring saved runs ($restoredRuns restored)...';
-            notifyListeners();
+          if (page.length < 50) break;
+        }
+        final selected = ObdController.instance.vehicle.id;
+        final groups = orderedAccountHistory(history, selected);
+        for (final group in groups) {
+          for (final run in group) {
+            _check(owner);
+            final cached = existing[run['id']];
+            if (cached != null) {
+              final matches =
+                  cached['sample_count'] == run['sample_count'] &&
+                  cached['car_id'] == run['vehicle_id'] &&
+                  DateTime.tryParse(cached['started_at'] as String) ==
+                      DateTime.tryParse(run['started_at'] as String) &&
+                  DateTime.tryParse(cached['ended_at'] as String? ?? '') ==
+                      DateTime.tryParse(run['ended_at'] as String? ?? '');
+              if (!matches) {
+                syncError = 'A saved copy differs from its cloud record. Local readings were retained; review account sync.';
+              }
+              continue;
+            }
             try {
               final car = cars.firstWhere((v) => v.id == run['vehicle_id']);
+              message = 'Restoring ${car.displayName}...';
+              notifyListeners();
               await restorer.restore(
                 run,
                 car,
                 owner,
                 onProgress: (done, total) {
+                  if (AccountService.instance.userId != owner) return;
                   restoredSamples = done;
                   restoreTotalSamples = total;
                   message =
-                      'Restoring ${car.displayName}: $done of $total readings ($restoredRuns drives ready)...';
+                      'Restoring ${car.displayName} - $done / $total readings';
                   notifyListeners();
                 },
               );
               _check(owner);
-              existing.add(run['id']);
               restoredRuns++;
-              message = '$restoredRuns drives restored and ready to open.';
               notifyListeners();
             } catch (error, stack) {
               _check(owner);
-              debugPrint(
-                'Recording restore failed (${run['id']}): $error\n$stack',
-              );
+              debugPrint('Recording restore failed: $error\n$stack');
               syncError =
                   'A saved run could not be restored. ${_syncErrorMessage(error)}';
             }
           }
-          if (page.length < 50) break;
-        }
-        if (history.isNotEmpty) {
-          message = 'Checking calibration from uploaded driving history...';
+          // Each car's entire manifest is ready before its reference is built.
+          // Selected-car results become usable while other cars still download.
+          message = 'Preparing vehicle baseline...';
           notifyListeners();
           await VehicleDiagnostics.instance?.completeCloudHistory(
             owner,
-            history,
+            group,
+            keepRestoring: true,
             onProgress: (done, total) {
               if (AccountService.instance.userId != owner) return;
-              message = 'Checking saved drives ($done of $total)…';
+              message = 'Preparing baseline - $done / $total drives';
               notifyListeners();
             },
           );
@@ -383,4 +407,33 @@ class AccountDataService extends ChangeNotifier with WidgetsBindingObserver {
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
+}
+
+/// Full per-car manifests, selected car first, chronological within each car.
+/// Newest-first network pagination must never choose the training prefix.
+List<List<Map<String, dynamic>>> orderedAccountHistory(
+  List<Map<String, dynamic>> history,
+  String? selectedVehicle,
+) {
+  final groups = <String, List<Map<String, dynamic>>>{};
+  for (final run in history) {
+    (groups[run['vehicle_id'] as String] ??= []).add(run);
+  }
+  final keys = groups.keys.toList()
+    ..sort((a, b) {
+      if (a == b) return 0;
+      if (a == selectedVehicle) return -1;
+      if (b == selectedVehicle) return 1;
+      return a.compareTo(b);
+    });
+  return [
+    for (final key in keys)
+      groups[key]!..sort((a, b) {
+        final order = DateTime.parse(a['started_at'] as String)
+            .compareTo(DateTime.parse(b['started_at'] as String));
+        return order != 0
+            ? order
+            : (a['id'] as String).compareTo(b['id'] as String);
+      }),
+  ];
 }

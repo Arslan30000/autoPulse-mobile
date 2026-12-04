@@ -76,6 +76,58 @@ Stream<List<Map<String, dynamic>>> pages(
 
 void main() {
   sqfliteFfiInit();
+  test(
+    'a missing earlier cloud run cannot be skipped to train on later data',
+    () async {
+      final store = SqliteObdRecordingRepository(
+        factory: databaseFactoryFfi,
+        databasePath: inMemoryDatabasePath,
+        owner: () => ownerId,
+      );
+      addTearDown(store.close);
+      final pipeline = VehicleDiagnostics(
+        store,
+        owner: () => ownerId,
+        clock: () => DateTime.utc(2026, 1, 5),
+      );
+      addTearDown(pipeline.dispose);
+      final remote = [for (var d = 1; d <= 4; d++) cloudRun(d)];
+      for (final r in remote.skip(1)) {
+        await store.importCloudPages(r.$1, car, pages(r.$2), ownerId);
+      }
+      pipeline.beginCloudHistory(ownerId);
+      await pipeline.completeCloudHistory(
+        ownerId,
+        remote.map((r) => r.$1).toList(),
+        keepRestoring: true,
+      );
+      expect(pipeline.error, isNotNull);
+      expect(
+        (await pipeline.healthSummary(car.id))!['calibration']['state'],
+        'collecting',
+      );
+      await store.importCloudPages(
+        remote.first.$1,
+        car,
+        pages(remote.first.$2),
+        ownerId,
+      );
+      await pipeline.completeCloudHistory(
+        ownerId,
+        remote.map((r) => r.$1).toList(),
+      );
+      final summary = (await pipeline.healthSummary(car.id))!;
+      expect(pipeline.error, isNull);
+      expect(summary['calibration']['state'], 'frozen');
+      expect(summary['baseline_features'], isNotEmpty);
+      expect(summary['latest_run']['score'], 100);
+      final runs = summary['run_health'] as List;
+      expect(runs.length, 4);
+      expect(runs.first['recording_id'], summary['latest_run']['recording_id']);
+      expect(runs.first['score'], 100);
+      expect(runs.skip(1).every((r) => r['score'] == null), isTrue);
+    },
+  );
   test('two fresh phones rebuild same cloud reference; later cloud drives only score', () async {
     final remote = [
       for (var d = 1; d <= 4; d++) cloudRun(d, shift: d == 4 ? 12 : 0),

@@ -98,6 +98,7 @@ class VehicleDiagnostics extends ChangeNotifier {
     String owner,
     List<Map<String, dynamic>> manifest, {
     void Function(int completed, int total)? onProgress,
+    bool keepRestoring = false,
   }) {
     return _queue = _queue.then((_) async {
       try {
@@ -113,6 +114,7 @@ class VehicleDiagnostics extends ChangeNotifier {
           });
         final idsByVehicle = <String, List<(int, String)>>{};
         var incomplete = false;
+        final blockedVehicles = <String>{};
         final seen = <String>{};
         final db = await store.database;
         for (final remote in ordered) {
@@ -129,9 +131,13 @@ class VehicleDiagnostics extends ChangeNotifier {
             throw StateError('Duplicate cloud history identity.');
           }
           final vehicleId = remote['vehicle_id'] as String;
+          if (blockedVehicles.contains(vehicleId)) {
+            incomplete = true;
+            continue;
+          }
           final rows = await db.rawQuery(
             '''
-            SELECT s.id, v.source_id FROM sessions s
+            SELECT s.id, COALESCE(v.source_id,v.id) AS source_id FROM sessions s
             JOIN local_vehicles v ON v.id = s.vehicle_id
             WHERE s.cloud_id = ? AND s.owner_id = ? AND v.owner_id = ?
           ''',
@@ -140,6 +146,7 @@ class VehicleDiagnostics extends ChangeNotifier {
           if (rows.length != 1 ||
               rows.single['source_id'] != remote['vehicle_id']) {
             incomplete = true;
+            blockedVehicles.add(vehicleId);
             continue;
           }
           final run = await store.recording(rows.single['id'] as int);
@@ -150,6 +157,7 @@ class VehicleDiagnostics extends ChangeNotifier {
               run.endedAt!.toUtc() !=
                   DateTime.parse(remote['ended_at'] as String).toUtc()) {
             incomplete = true;
+            blockedVehicles.add(vehicleId);
             continue;
           }
           // The completed cloud entry and matching immutable local recording
@@ -179,9 +187,11 @@ class VehicleDiagnostics extends ChangeNotifier {
               incomplete = true;
               prefix.remove(cloudId);
               debugPrint('Saved drive replay failed: ${e.runtimeType}');
+              break;
             }
             if (_owner() != owner) return;
             onProgress?.call(++completed, total);
+            notifyListeners();
           }
         }
         if (_owner() == owner) {
@@ -193,7 +203,7 @@ class VehicleDiagnostics extends ChangeNotifier {
         error = 'Uploaded history could not be calibrated. Retry account sync; saved readings are safe.';
         debugPrint('Cloud baseline preparation failed: ${e.runtimeType}');
       } finally {
-        cancelCloudHistory(owner);
+        if (!keepRestoring) cancelCloudHistory(owner);
         notifyListeners();
       }
     });
@@ -461,6 +471,8 @@ class VehicleDiagnostics extends ChangeNotifier {
               .convert(utf8.encode(jsonEncode(historyPrefix.toList())))
               .toString();
     if (previous?['calibration_schema'] == cacheSchema &&
+        previous?['presentation_schema'] == 1 &&
+        (!frozen || previous?['preview_reference_version'] == version) &&
         previous?['vehicle_key'] == key &&
         previous?['restore_deferred'] != true &&
         (frozen
@@ -683,7 +695,27 @@ class VehicleDiagnostics extends ChangeNotifier {
     final hasCoverage = checks.values.any(
       (check) => (check['scored'] as int) > 0,
     );
+    final previewModels = updated ?? models;
+    final isReference =
+        wasReference ||
+        ((calibration['source_sessions'] as List?) ?? []).contains('$id');
+    final preview =
+        previewModels.isNotEmpty &&
+            samples.isNotEmpty &&
+            (compatible || updated != null)
+        ? await compute(_previewBaseline, (
+            windows,
+            previewModels,
+            samples.first.receivedAt,
+            samples.last.receivedAt,
+            calibration['score_pid'] as int? ?? 16,
+            isReference,
+          ))
+        : null;
     report.addAll({
+      'presentation_schema': 1,
+      'preview_reference_version': previewModels.isEmpty ? 0 : nextVersion,
+      'baseline_preview': ?preview,
       'session': run.cloudId,
       'vehicle': run.vehicleName,
       'vehicle_key': key,
@@ -828,7 +860,35 @@ class VehicleDiagnostics extends ChangeNotifier {
                   ),
             ],
             'calibration': calibration,
+            'baseline_features': [
+              for (final signal in models.entries)
+                for (final group in (signal.value as Map).entries)
+                  if ((group.value as Map)['example_inputs'] is List)
+                    {
+                      'pid': int.parse(signal.key),
+                      'context': group.key,
+                      'expected': diagnosticExpected(
+                        group.value as Map,
+                        List<double>.from(
+                          (group.value as Map)['example_inputs'] as List,
+                        ),
+                      ),
+                      'tolerance': (group.value as Map)['threshold'],
+                      'reliable':
+                          (group.value as Map)['score_eligible'] != false,
+                    },
+            ],
             'daily_health': daily,
+            'run_health': [
+              for (final row in rows)
+                if (summarizeLatestRunHealth(
+                      [row],
+                      calibration['state'] == 'frozen' ? version : 0,
+                      _clock(),
+                    )
+                    case final Map<String, dynamic> assessment)
+                  assessment,
+            ],
             'latest_run': summarizeLatestRunHealth(
               rows,
               calibration['state'] == 'frozen' ? version : 0,
@@ -874,13 +934,18 @@ class VehicleDiagnostics extends ChangeNotifier {
     final refs = await db.query(
       'diagnostic_references',
       where: 'vehicle_key = ? AND version = ?',
-      whereArgs: [_referenceKey(run), report['model_version']],
+      whereArgs: [
+        _referenceKey(run),
+        report['baseline_preview'] is Map
+            ? report['preview_reference_version']
+            : report['model_version'],
+      ],
     );
     final models =
         refs.isEmpty ||
-            report['reference'] == true ||
             report['context_model'] != contextVersion ||
-            report['calibration_phase'] != 'frozen'
+            (report['calibration_phase'] != 'frozen' &&
+                report['baseline_preview'] is! Map)
         ? <String, dynamic>{}
         : jsonDecode(refs.single['payload'] as String) as Map<String, dynamic>;
     final samples = <ObdSample>[];
@@ -961,3 +1026,14 @@ class VehicleDiagnostics extends ChangeNotifier {
 Map<String, dynamic> _summarize(
   (List<Map<String, Object?>>, int, Map<String, dynamic>) input,
 ) => summarizeVehicleHealth(input.$1, input.$2, input.$3);
+
+Map<String, dynamic> _previewBaseline(
+  (List<DiagnosticWindow>, Map, DateTime, DateTime, int, bool) input,
+) => buildBaselinePreview(
+  input.$1,
+  input.$2,
+  startedAt: input.$3,
+  endedAt: input.$4,
+  signalPid: input.$5,
+  reference: input.$6,
+);

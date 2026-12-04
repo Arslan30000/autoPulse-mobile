@@ -38,6 +38,7 @@ class AccountService {
     _client = client;
     _subscription = client?.auth.onAuthStateChange.listen(
       (_) => _changes.add(null),
+      onError: (Object _, StackTrace _) => _changes.add(null),
     );
   }
 
@@ -64,7 +65,7 @@ class AccountService {
         _resolvedSubject = current?.uid;
       }
       _changes.add(null);
-    });
+    }, onError: (Object _, StackTrace _) => _changes.add(null));
   }
 
   /// Firebase can reopen with an older cached verification flag. Refresh it

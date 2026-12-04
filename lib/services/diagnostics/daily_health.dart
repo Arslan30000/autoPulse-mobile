@@ -10,6 +10,65 @@ const dailyHealthMinimumCoverage = .8;
 
 typedef _Interval = (int, int);
 
+/// Exploratory replay only. This deliberately bypasses duration/coverage and
+/// model-resolution gates, but never replaces validated scores or fault events.
+/// Reference-period replays must remain labelled as non-independent evidence.
+Map<String, dynamic> buildBaselinePreview(
+  List<DiagnosticWindow> windows,
+  Map models, {
+  required DateTime startedAt,
+  required DateTime endedAt,
+  required int signalPid,
+  required bool reference,
+}) {
+  final exploratory = <String, dynamic>{
+    for (final entry in models.entries)
+      '${entry.key}': {
+        for (final group in (entry.value as Map).entries)
+          '${group.key}': {...group.value as Map, 'score_eligible': true},
+      },
+  };
+  final evidence = buildDailyHealthEvidence(
+    windows,
+    exploratory,
+    startedAt: startedAt,
+    endedAt: endedAt,
+    signalPid: signalPid,
+  );
+  final row = <String, Object?>{
+    'id': 1,
+    'started_at': startedAt.toIso8601String(),
+    'ended_at': endedAt.toIso8601String(),
+    'vehicle_key': 'preview',
+    'payload': {
+      'session': 'preview',
+      'vehicle_key': 'preview',
+      'reference': false,
+      'reference_version': 1,
+      'calibration_phase': 'frozen',
+      'daily_health': evidence,
+    },
+  };
+  final assessment = summarizeLatestRunHealth([row], 1, endedAt)!;
+  final seconds = assessment['assessed_seconds'] as double;
+  final affected = assessment['event_seconds'] as double;
+  return {
+    'schema': 1,
+    'experimental': true,
+    'reference_replay': reference,
+    'score': seconds > 0
+        ? (100 * (1 - affected / seconds)).round().clamp(0, 100)
+        : null,
+    'assessed_seconds': seconds,
+    'coverage': assessment['coverage'],
+    'event_seconds': affected,
+    'signal_pid': signalPid,
+    'uncertain_models': (models['$signalPid'] as Map? ?? {}).values.any(
+      (m) => (m as Map)['score_eligible'] == false,
+    ),
+  };
+}
+
 /// Latest completed run, including an unavailable result. Never fall back to an
 /// older reassuring score. The caller scopes rows to one account and vehicle.
 /// Uses the same duration/coverage policy as daily scoring, over the whole run
@@ -55,6 +114,13 @@ Map<String, dynamic>? summarizeLatestRunHealth(
       row['vehicle_key'] == null ||
       report['vehicle_key'] != row['vehicle_key']) {
     return result;
+  }
+  if (frozenVersion > 0 &&
+      report['preview_reference_version'] == frozenVersion &&
+      report['baseline_preview'] is Map) {
+    result['preview'] = Map<String, dynamic>.from(
+      report['baseline_preview'] as Map,
+    );
   }
   if (report['reference'] == true) {
     return {...result, 'status': 'reference'};

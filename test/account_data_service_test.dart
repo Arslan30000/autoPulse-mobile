@@ -43,6 +43,28 @@ class _PausedRunSync extends AccountDataService {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  test(
+    'restore prioritizes selected car with complete chronological manifests',
+    () {
+      Map<String, dynamic> run(String car, String id, int day) => {
+        'vehicle_id': car,
+        'id': id,
+        'started_at': DateTime.utc(2026, 1, day).toIso8601String(),
+      };
+      final input = [
+        run('other', 'z', 3),
+        run('selected', 'b', 2),
+        run('selected', 'a', 1),
+        run('other', 'x', 1),
+      ];
+      final groups = orderedAccountHistory(input, 'selected');
+      expect(groups.map((g) => g.map((r) => r['id']).toList()).toList(), [
+        ['a', 'b'],
+        ['x', 'z'],
+      ]);
+      expect(input.first['id'], 'z', reason: 'Do not mutate network manifest.');
+    },
+  );
   setUp(() async {
     SharedPreferences.setMockInitialValues({});
     final client = SupabaseClient(
