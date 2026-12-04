@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:ui' as ui;
 
 import 'package:autopulse_ai/core/theme/app_theme.dart';
+import 'package:autopulse_ai/core/theme/app_colors.dart';
 import 'package:autopulse_ai/core/widgets/calibration_health_panel.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
@@ -10,45 +11,14 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
-  final now = DateTime(2026, 11, 22, 12);
-  final collecting = <String, dynamic>{
-    'state': 'collecting',
-    'progress': 62,
-    'fitting_days': 2,
-    'calibration_days': 0,
-    'qualified_drives': 3,
-    'usable_seconds': 1680,
-  };
-  final frozen = <String, dynamic>{
-    'state': 'frozen',
-    'progress': 100,
-    'reference_version': 1,
-    'historical_unverified': true,
-  };
-  final days = <Map<String, dynamic>>[
-    {
-      'date': '2026-11-22',
-      'score': 98,
-      'assessed_seconds': 1800,
-      'coverage': .95,
-      'event_seconds': 36,
-      'drive_count': 2,
-    },
-    {
-      'date': '2026-11-21',
-      'score': 100,
-      'assessed_seconds': 900,
-      'coverage': .92,
-      'event_seconds': 0,
-      'drive_count': 1,
-    },
-  ];
+  final collecting = <String, dynamic>{'state': 'collecting', 'progress': 62};
+  final frozen = <String, dynamic>{'state': 'frozen', 'reference_version': 1};
   Widget panel(
     Map<String, dynamic> calibration, {
-    List<Map<String, dynamic>>? data,
     double scale = 1,
     GlobalKey? capture,
     Map<String, dynamic>? latest,
+    Widget? selector,
   }) => MaterialApp(
     debugShowCheckedModeBanner: false,
     theme: AppTheme.darkTheme,
@@ -62,142 +32,114 @@ void main() {
             padding: const EdgeInsets.all(16),
             child: CalibrationHealthPanel(
               calibration: calibration,
-              days: data ?? days,
-              now: now,
-              onRebuild: () {},
               latestRun: latest,
+              runSelector: selector,
             ),
           ),
         ),
       ),
     ),
   );
-  testWidgets('banner yields to daily score; history and empty day work', (
-    tester,
-  ) async {
-    await tester.pumpWidget(panel(collecting));
-    expect(find.byKey(const ValueKey('calibration-banner')), findsOneWidget);
-    expect(find.text('62%'), findsOneWidget);
-    expect(find.byKey(const ValueKey('daily-health-card')), findsNothing);
-    await tester.pumpWidget(panel(frozen));
-    expect(find.byKey(const ValueKey('calibration-banner')), findsNothing);
-    expect(find.text('98'), findsOneWidget);
-    await tester.tap(find.byTooltip('Previous recorded day'));
-    await tester.pump();
-    expect(find.text('100'), findsOneWidget);
-    await tester.pumpWidget(panel(frozen, data: []));
-    expect(find.text('Your next drive starts here'), findsOneWidget);
-    expect(find.text('100'), findsNothing);
-  });
-  testWidgets('shows the latest recorded day when today has no drive', (
-    tester,
-  ) async {
-    await tester.pumpWidget(
-      panel(frozen, data: days.where((day) => day['score'] == 100).toList()),
-    );
-    expect(find.text('100'), findsOneWidget);
-    await tester.tap(find.byTooltip('Next recorded day'));
-    await tester.pump();
-    expect(find.text('Your next drive starts here'), findsOneWidget);
-  });
-  testWidgets('newer unassessable run never falls back to an older 100', (
+  testWidgets(
+    'only selected run is shown with no detail menus or daily fallback',
+    (tester) async {
+      await tester.pumpWidget(panel(collecting));
+      expect(find.text('62%'), findsOneWidget);
+      await tester.pumpWidget(panel(frozen));
+      expect(find.text('No saved runs yet'), findsOneWidget);
+      expect(find.text('100'), findsNothing);
+      await tester.pumpWidget(
+        panel(
+          frozen,
+          latest: {'started_at': '2026-11-22T10:00:00Z', 'score': 100},
+        ),
+      );
+      expect(find.text('100'), findsOneWidget);
+      expect(find.byType(ExpansionTile), findsNothing);
+      for (final title in [
+        'Daily history',
+        'Assessment details',
+        'Baseline details',
+        'Learned baseline',
+      ]) {
+        expect(find.text(title), findsNothing);
+      }
+    },
+  );
+  testWidgets('missing latest evidence never creates a numerical score', (
     tester,
   ) async {
     await tester.pumpWidget(
       panel(
         frozen,
-        data: [
-          {
-            ...days.first,
-            'score': null,
-            'assessed_seconds': 20,
-            'coverage': .07,
-          },
-          days.last,
-        ],
         latest: {
           'started_at': '2026-11-22T10:00:00Z',
           'status': 'insufficient',
           'score': null,
-          'assessed_seconds': 20.0,
-          'coverage': .07,
         },
       ),
     );
-    expect(find.byKey(const ValueKey('latest-run-health')), findsOneWidget);
     expect(find.text('Score unavailable'), findsOneWidget);
     expect(find.text('100'), findsNothing);
-    expect(find.text('Not enough data for a score'), findsOneWidget);
-    await tester.tap(find.byTooltip('Previous recorded day'));
-    await tester.pump();
-    expect(find.text('100'), findsOneWidget);
-    expect(find.text('Score unavailable'), findsOneWidget);
   });
-  testWidgets(
-    'an entirely uncertain reference shows review instead of health',
-    (tester) async {
-      await tester.pumpWidget(
-        panel(
-          {
-            ...frozen,
-            'context_model': 'baseline-snapshot-v2-load',
-            'score_pid': 4,
-            'modeled_pids': [4],
-            'score_contexts': <String>[],
-            'limited_contexts': ['cityCruising:ordinary'],
-          },
-          data: [
-            {
-              'date': '2026-11-22',
-              'score': null,
-              'assessed_seconds': 0,
-              'coverage': 0,
-              'event_seconds': 0,
-              'drive_count': 1,
-            },
-          ],
-        ),
-      );
-      expect(find.text('Reference needs review'), findsOneWidget);
-      expect(find.text('100'), findsNothing);
-      expect(find.text('Rebuild with updated model'), findsNothing);
-      expect(tester.takeException(), isNull);
-    },
-  );
+  testWidgets('preview provenance remains accessible and 100 is green', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      panel(
+        frozen,
+        latest: {
+          'started_at': '2026-11-22T10:00:00Z',
+          'status': 'reference',
+          'preview': {'score': 100, 'reference_replay': true},
+        },
+      ),
+    );
+    expect(find.text('100'), findsOneWidget);
+    expect(find.text('Preview'), findsOneWidget);
+    expect(
+      find.byTooltip(
+        'Reference replay; not an independent assessment. Uses relaxed reliability, duration and coverage requirements.',
+      ),
+      findsOneWidget,
+    );
+    expect(
+      tester
+          .widget<CircularProgressIndicator>(
+            find.byType(CircularProgressIndicator),
+          )
+          .color,
+      AppColors.success,
+    );
+    await tester.pumpWidget(
+      panel(
+        frozen,
+        latest: {'started_at': '2026-11-22T10:00:00Z', 'score': 91},
+      ),
+    );
+    expect(
+      tester
+          .widget<CircularProgressIndicator>(
+            find.byType(CircularProgressIndicator),
+          )
+          .color,
+      AppColors.warning,
+    );
+  });
   testWidgets('phone/tablet and large text do not overflow', (tester) async {
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
     for (final width in [320.0, 390.0, 800.0]) {
       tester.view.physicalSize = Size(width, 1200);
-      for (final state in [
-        collecting,
-        frozen,
-        {
-          ...frozen,
-          'context_model': 'baseline-snapshot-v2-load',
-          'score_pid': 4,
-          'modeled_pids': [4],
-          'score_contexts': ['idling:ordinary'],
-          'limited_contexts': ['cityCruising:ordinary'],
-        },
-      ]) {
-        await tester.pumpWidget(
-          panel(
-            state,
-            scale: 1.6,
-            latest: {
-              'started_at': '2026-11-22T10:00:00Z',
-              'status': 'insufficient',
-              'score': null,
-              'assessed_seconds': 20.0,
-              'coverage': .07,
-            },
-          ),
-        );
-        await tester.pumpAndSettle();
-        expect(tester.takeException(), isNull);
-      }
+      await tester.pumpWidget(
+        panel(
+          frozen,
+          scale: 2,
+          latest: {'started_at': '2026-11-22T10:00:00Z', 'score': 100},
+        ),
+      );
+      expect(tester.takeException(), isNull);
     }
   });
   if (const bool.fromEnvironment('CAPTURE_CALIBRATION')) {
@@ -240,6 +182,12 @@ void main() {
         tester.view.physicalSize = Size(width, 1100);
         for (final state in [
           collecting,
+          {
+            ...collecting,
+            'restoring': true,
+            'restore_progress': .49,
+            'message': 'Restoring saved history...',
+          },
           frozen,
           {
             ...frozen,
@@ -255,12 +203,37 @@ void main() {
             panel(
               state,
               capture: key,
+              selector: state['state'] == 'frozen'
+                  ? DropdownButtonFormField<int>(
+                      initialValue: 1,
+                      isExpanded: true,
+                      decoration: const InputDecoration(
+                        labelText: 'Saved run',
+                        floatingLabelBehavior: FloatingLabelBehavior.always,
+                      ),
+                      items: const [
+                        DropdownMenuItem(
+                          value: 1,
+                          child: Text('Sun, Nov 22 · 3:00 PM'),
+                        ),
+                      ],
+                      onChanged: (_) {},
+                    )
+                  : null,
               latest: {
                 'started_at': '2026-11-22T10:00:00Z',
                 'status': state['score_pid'] == 4 ? 'insufficient' : 'ready',
                 'score': state['score_pid'] == 4 ? null : 98,
                 'assessed_seconds': state['score_pid'] == 4 ? 200.0 : 1800.0,
                 'coverage': state['score_pid'] == 4 ? .07 : .95,
+                if (state['score_pid'] == 4)
+                  'preview': {
+                    'score': 100,
+                    'experimental': true,
+                    'reference_replay': true,
+                    'assessed_seconds': 760.0,
+                    'coverage': .82,
+                  },
               },
             ),
           );
@@ -273,7 +246,7 @@ void main() {
             final dir = Directory('build/calibration-previews');
             await dir.create(recursive: true);
             await File(
-              '${dir.path}/${state['baseline_profile'] ?? state['score_pid'] ?? state['state']}-${width.round()}.png',
+              '${dir.path}/${state['restoring'] == true ? 'restoring' : state['baseline_profile'] ?? state['score_pid'] ?? state['state']}-${width.round()}.png',
             ).writeAsBytes(bytes!.buffer.asUint8List());
             img.dispose();
           });

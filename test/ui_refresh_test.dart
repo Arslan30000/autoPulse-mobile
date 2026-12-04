@@ -244,7 +244,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byType(HealthScoreWidget), findsNothing);
       expect(find.text('Vehicle baseline'), findsOneWidget);
-      expect(find.text('View diagnostic history'), findsOneWidget);
+      expect(find.text('View diagnostic history'), findsNothing);
       final bounds = tester.getRect(find.text('Vehicle baseline'));
       expect(bounds.left, greaterThanOrEqualTo(0));
       expect(bounds.right, lessThanOrEqualTo(width));

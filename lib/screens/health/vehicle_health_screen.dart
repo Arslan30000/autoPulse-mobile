@@ -1,7 +1,6 @@
 import 'package:autopulse_ai/core/theme/app_colors.dart';
 import 'package:autopulse_ai/core/widgets/driving_context_card.dart';
 import 'package:autopulse_ai/core/widgets/vehicle_health_overview.dart';
-import 'package:autopulse_ai/navigation/app_router.dart';
 import 'package:autopulse_ai/screens/vehicle/vehicles_screen.dart';
 import 'package:autopulse_ai/services/driving_context/driving_context_controller.dart';
 import 'package:autopulse_ai/services/obd/obd_controller.dart';
@@ -14,6 +13,17 @@ class VehicleHealthScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final controller =
+        contextController ?? ObdController.instance.drivingContext;
+    final liveContext = ListenableBuilder(
+      listenable: controller,
+      builder: (_, _) => controller.current.state.name == 'disconnected'
+          ? const SizedBox.shrink()
+          : Padding(
+              padding: const EdgeInsets.only(top: 16),
+              child: DrivingContextCard(controller: controller),
+            ),
+    );
     return Scaffold(
       backgroundColor: AppColors.background,
       appBar: AppBar(title: const Text('Vehicle Health')),
@@ -57,31 +67,18 @@ class VehicleHealthScreen extends StatelessWidget {
                                 ),
                               ),
                             ),
-                            VehicleHealthOverview(vehicleId: car.id),
+                            VehicleHealthOverview(
+                              vehicleId: car.id,
+                              liveContext: liveContext,
+                            ),
                           ],
                         );
                       },
                     )
                   else
-                    const VehicleHealthOverview(vehicleId: null),
-                  TextButton.icon(
-                    onPressed: () =>
-                        Navigator.pushNamed(context, AppRouter.healthHistory),
-                    icon: const Icon(Icons.history),
-                    label: const Text('View diagnostic history'),
-                  ),
-                  if (contextController != null)
-                    DrivingContextCard(controller: contextController!)
-                  else
-                    ListenableBuilder(
-                      listenable: ObdController.instance.drivingContext,
-                      builder: (_, _) {
-                        final controller =
-                            ObdController.instance.drivingContext;
-                        return controller.current.state.name == 'disconnected'
-                            ? const SizedBox.shrink()
-                            : DrivingContextCard(controller: controller);
-                      },
+                    VehicleHealthOverview(
+                      vehicleId: null,
+                      liveContext: liveContext,
                     ),
                 ],
               ),

@@ -158,7 +158,7 @@ void main() {
 
   for (final width in [320.0, 390.0, 414.0]) {
     testWidgets(
-      'health card wraps at $width with large text and reduced motion',
+      'health context card wraps at $width with large text and reduced motion',
       (tester) async {
         tester.view.devicePixelRatio = 1;
         tester.view.physicalSize = Size(width, 900);
@@ -190,6 +190,33 @@ void main() {
       },
     );
   }
+
+  testWidgets('health shows live context changes and hides it on disconnect', (
+    tester,
+  ) async {
+    final c = DrivingContextController();
+    addTearDown(c.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.darkTheme,
+        home: VehicleHealthScreen(contextController: c),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(DrivingContextCard), findsNothing);
+    c.reset(connected: true);
+    cruise(c);
+    await tester.pumpAndSettle();
+    expect(find.text('City Cruising'), findsOneWidget);
+    heavy(c);
+    await tester.pumpAndSettle();
+    expect(find.text('Heavy Load'), findsOneWidget);
+    c.reset();
+    await tester.pumpAndSettle();
+    expect(find.byType(DrivingContextCard), findsNothing);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
 
   testWidgets(
     'disposing or replacing an active banner cancels timers; reduced motion is supported',
