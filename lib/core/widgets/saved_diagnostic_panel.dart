@@ -1,4 +1,7 @@
+import 'dart:async';
+
 import 'package:autopulse_ai/repositories/obd_recording_repository.dart';
+import 'package:autopulse_ai/services/account_service.dart';
 import 'package:autopulse_ai/services/diagnostics/vehicle_diagnostics.dart';
 import 'package:autopulse_ai/services/account_data_service.dart';
 import 'package:flutter/material.dart';
@@ -21,32 +24,49 @@ class SavedDiagnosticPanel extends StatefulWidget {
 class _SavedDiagnosticPanelState extends State<SavedDiagnosticPanel> {
   final pipeline = VehicleDiagnostics.instance;
   Future<Map<String, dynamic>?>? _result;
+  StreamSubscription<void>? _account;
 
   @override
   void initState() {
     super.initState();
     pipeline?.addListener(_changed);
+    _account = AccountService.instance.changes.listen((_) => _changed());
     _result = pipeline?.result(widget.sessionId);
     pipeline?.evaluate(widget.sessionId);
   }
 
   void _changed() {
-    if (mounted) setState(() => _result = pipeline?.result(widget.sessionId));
+    if (mounted) {
+      setState(() {
+        _result = pipeline?.result(widget.sessionId);
+      });
+    }
+  }
+
+  @override
+  void didUpdateWidget(SavedDiagnosticPanel oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.sessionId != widget.sessionId) {
+      _result = pipeline?.result(widget.sessionId);
+      pipeline?.evaluate(widget.sessionId);
+    }
   }
 
   @override
   void dispose() {
     pipeline?.removeListener(_changed);
+    _account?.cancel();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) => FutureBuilder<Map<String, dynamic>?>(
+    key: ValueKey((AccountService.instance.userId, widget.sessionId)),
     future: _result,
     builder: (context, snapshot) {
-      final report = snapshot.connectionState == ConnectionState.done
-          ? snapshot.data
-          : null;
+      // Keep the mounted chart (selection and zoom) during background refresh.
+      // FutureBuilder retains the last result while the next query is pending.
+      final report = snapshot.data;
       if (report == null) {
         return ListTile(
           leading: const Icon(Icons.monitor_heart_outlined),
@@ -68,18 +88,7 @@ class _SavedDiagnosticPanelState extends State<SavedDiagnosticPanel> {
         report: report,
       );
       if (widget.chartOnly) {
-        final date = DateTime.tryParse(report['started_at'] as String? ?? '');
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            if (date != null)
-              Text(
-                'Analyzed drive · ${MaterialLocalizations.of(context).formatMediumDate(date.toLocal())}',
-              ),
-            const SizedBox(height: 12),
-            chart,
-          ],
-        );
+        return chart;
       }
       return DiagnosticResultView(report: report, chart: chart);
     },

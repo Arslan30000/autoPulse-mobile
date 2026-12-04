@@ -24,6 +24,27 @@ class _DiagnosticRangeChartState extends State<DiagnosticRangeChart> {
   late var _trace = _load();
   int? _pid;
   String? _condition;
+  final _transform = TransformationController();
+  double _plotWidth = 1;
+
+  @override
+  void dispose() {
+    _transform.dispose();
+    super.dispose();
+  }
+
+  void _zoom(double factor) {
+    final scale = _transform.value.getMaxScaleOnAxis();
+    final next = (scale * factor).clamp(1.0, 64.0);
+    final center = (_plotWidth / 2 - _transform.value.storage[12]) / scale;
+    final translation = (_plotWidth / 2 - center * next).clamp(
+      -_plotWidth * (next - 1),
+      0.0,
+    );
+    _transform.value = Matrix4.identity()
+      ..translateByDouble(translation, 0, 0, 1)
+      ..scaleByDouble(next, next, 1, 1);
+  }
 
   Future<Map<int, List<DiagnosticChartPoint>>> _load() =>
       VehicleDiagnostics.instance?.chart(widget.sessionId, widget.report) ??
@@ -36,8 +57,11 @@ class _DiagnosticRangeChartState extends State<DiagnosticRangeChart> {
         oldWidget.report['model_version'] != widget.report['model_version'] ||
         oldWidget.report['calibration_schema'] !=
             widget.report['calibration_schema'] ||
+        oldWidget.report['preview_reference_version'] !=
+            widget.report['preview_reference_version'] ||
         oldWidget.report['context_model'] != widget.report['context_model']) {
       _trace = _load();
+      _transform.value = Matrix4.identity();
     }
   }
 
@@ -49,7 +73,9 @@ class _DiagnosticRangeChartState extends State<DiagnosticRangeChart> {
     builder: (context, snapshot) {
       if (snapshot.hasError) {
         return TextButton(
-          onPressed: () => setState(() => _trace = _load()),
+          onPressed: () => setState(() {
+            _trace = _load();
+          }),
           child: const Text('Retry loading diagnostic graph'),
         );
       }
@@ -62,7 +88,13 @@ class _DiagnosticRangeChartState extends State<DiagnosticRangeChart> {
       if (traces.isEmpty) {
         return const Text('No usable sensor readings for this drive.');
       }
-      final pid = traces.containsKey(_pid) ? _pid! : traces.keys.first;
+      final primary =
+          (widget.report['baseline_preview'] as Map?)?['signal_pid'] as int?;
+      final pid = traces.containsKey(_pid)
+          ? _pid!
+          : traces.containsKey(primary)
+          ? primary!
+          : traces.keys.first;
       final points = traces[pid]!;
       final conditions = points.map((p) => p.context).toSet();
       final selected = conditions.contains(_condition) ? _condition : null;
@@ -70,6 +102,9 @@ class _DiagnosticRangeChartState extends State<DiagnosticRangeChart> {
       final shown = points
           .where((p) => selected == null || p.context == selected)
           .toList();
+      final hasGaps = shown.indexed
+          .skip(1)
+          .any((entry) => entry.$2.seconds - shown[entry.$1 - 1].seconds > 5.1);
       final hasModel = shown.any((p) => p.low != null);
       final previous =
           (widget.report['previous_ranges'] as Map?)?['$pid'] as Map?;
@@ -90,7 +125,10 @@ class _DiagnosticRangeChartState extends State<DiagnosticRangeChart> {
           DropdownButtonFormField<int>(
             key: ValueKey(pid),
             initialValue: pid,
-            decoration: const InputDecoration(labelText: 'Sensor'),
+            decoration: const InputDecoration(
+              labelText: 'Sensor',
+              floatingLabelBehavior: FloatingLabelBehavior.always,
+            ),
             isExpanded: true,
             items: [
               for (final id in traces.keys)
@@ -99,13 +137,20 @@ class _DiagnosticRangeChartState extends State<DiagnosticRangeChart> {
                   child: Text(signalParameter(id).label),
                 ),
             ],
-            onChanged: (value) => setState(() => _pid = value),
+            onChanged: (value) => setState(() {
+              _pid = value;
+              _condition = null;
+              _transform.value = Matrix4.identity();
+            }),
           ),
           const SizedBox(height: 12),
           DropdownButtonFormField<String>(
             key: ValueKey((pid, selected)),
             initialValue: selected ?? '',
-            decoration: const InputDecoration(labelText: 'Driving condition'),
+            decoration: const InputDecoration(
+              labelText: 'Driving condition',
+              floatingLabelBehavior: FloatingLabelBehavior.always,
+            ),
             isExpanded: true,
             items: [
               const DropdownMenuItem(value: '', child: Text('Whole drive')),
@@ -118,10 +163,42 @@ class _DiagnosticRangeChartState extends State<DiagnosticRangeChart> {
                   ),
                 ),
             ],
-            onChanged: (value) => setState(() => _condition = value),
+            onChanged: (value) => setState(() {
+              _condition = value;
+              _transform.value = Matrix4.identity();
+            }),
           ),
           const SizedBox(height: 16),
+          Wrap(
+            spacing: 4,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              IconButton(
+                tooltip: 'Zoom in',
+                onPressed: () => _zoom(2),
+                icon: const Icon(Icons.zoom_in),
+              ),
+              IconButton(
+                tooltip: 'Zoom out',
+                onPressed: () => _zoom(.5),
+                icon: const Icon(Icons.zoom_out),
+              ),
+              TextButton.icon(
+                onPressed: () => _transform.value = Matrix4.identity(),
+                icon: const Icon(Icons.restart_alt),
+                label: const Text('Reset view'),
+              ),
+            ],
+          ),
           _plot(context, shown, unit == 'C' ? '°C' : unit, band),
+          if (hasGaps)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Text(
+                selected == null ? 'Gaps mark unavailable readings.' : 'Gaps mark other driving conditions or unavailable readings.',
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+            ),
           const SizedBox(height: 8),
           Wrap(
             spacing: 14,
@@ -143,7 +220,9 @@ class _DiagnosticRangeChartState extends State<DiagnosticRangeChart> {
           const SizedBox(height: 6),
           Text(
             hasModel
-                ? 'Limits follow the model where this drive can be scored.'
+                ? widget.report['reference'] == true
+                      ? 'Reference-fit band · not independent validation.'
+                      : 'Context-dependent model band.'
                 : hasHistory
                 ? 'Limits show the middle 80% of readings from the previous comparable drive.'
                 : band != null
@@ -161,7 +240,9 @@ class _DiagnosticRangeChartState extends State<DiagnosticRangeChart> {
     children: [
       Container(width: 16, height: 3, color: color),
       const SizedBox(width: 6),
-      Text(label, style: Theme.of(context).textTheme.bodySmall),
+      Flexible(
+        child: Text(label, style: Theme.of(context).textTheme.bodySmall),
+      ),
     ],
   );
 
@@ -172,6 +253,8 @@ class _DiagnosticRangeChartState extends State<DiagnosticRangeChart> {
     Map? band,
   ) {
     final theme = Theme.of(context);
+    final textScale = MediaQuery.textScalerOf(context).scale(12) / 12;
+    final axisWidth = math.max(56.0, 40 * textScale);
     final measured = <FlSpot>[];
     final lower = <FlSpot>[];
     final upper = <FlSpot>[];
@@ -217,107 +300,122 @@ class _DiagnosticRangeChartState extends State<DiagnosticRangeChart> {
     final end = points.last.seconds / divisor;
     final maxX = end == first ? end + 1 / divisor : end;
     final limitDash = [5, 4];
-    return Semantics(
-      label:
-          'Diagnostic graph, $unit over elapsed drive time. Use the sensor and driving condition selectors to change the readings shown.',
-      child: SizedBox(
-        height: 245,
-        child: LineChart(
-          LineChartData(
-            minX: first,
-            maxX: maxX,
-            minY: minY - padding,
-            maxY: maxY + padding,
-            clipData: const FlClipData.all(),
-            borderData: FlBorderData(show: false),
-            gridData: const FlGridData(drawVerticalLine: false),
-            titlesData: FlTitlesData(
-              topTitles: const AxisTitles(),
-              rightTitles: const AxisTitles(),
-              leftTitles: AxisTitles(
-                axisNameWidget: Text(unit, style: tick),
-                axisNameSize: 20,
-                sideTitles: SideTitles(
-                  showTitles: true,
-                  reservedSize: 46,
-                  minIncluded: false,
-                  maxIncluded: false,
-                  getTitlesWidget: (value, meta) => Text(
-                    value.toStringAsFixed(meta.appliedInterval < 1 ? 2 : 0),
-                    style: tick,
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        _plotWidth = math.max(1, constraints.maxWidth - axisWidth - 20);
+        return Semantics(
+          label:
+              'Diagnostic graph, $unit over elapsed drive time. Use the sensor and driving condition selectors to change the readings shown.',
+          child: SizedBox(
+            height: 285,
+            child: LineChart(
+              transformationConfig: FlTransformationConfig(
+                scaleAxis: FlScaleAxis.horizontal,
+                maxScale: 64,
+                transformationController: _transform,
+              ),
+              LineChartData(
+                minX: first,
+                maxX: maxX,
+                minY: minY - padding,
+                maxY: maxY + padding,
+                clipData: const FlClipData.all(),
+                borderData: FlBorderData(show: false),
+                gridData: const FlGridData(drawVerticalLine: false),
+                titlesData: FlTitlesData(
+                  topTitles: const AxisTitles(),
+                  rightTitles: const AxisTitles(),
+                  leftTitles: AxisTitles(
+                    axisNameWidget: Text(unit, style: tick),
+                    axisNameSize: 20,
+                    sideTitles: SideTitles(
+                      showTitles: true,
+                      reservedSize: axisWidth,
+                      minIncluded: false,
+                      maxIncluded: false,
+                      getTitlesWidget: (value, meta) => Text(
+                        value.toStringAsFixed(meta.appliedInterval < 1 ? 2 : 0),
+                        style: tick,
+                      ),
+                    ),
+                  ),
+                  bottomTitles: AxisTitles(
+                    axisNameWidget: FittedBox(
+                      child: Text(
+                        'Elapsed time (${minutes ? 'min' : 's'})',
+                        style: tick,
+                      ),
+                    ),
+                    axisNameSize: 24,
+                    sideTitles: SideTitles(
+                      showTitles: true,
+                      reservedSize: 22,
+                      minIncluded: false,
+                      maxIncluded: false,
+                      getTitlesWidget: (value, meta) => Text(
+                        value.toStringAsFixed(meta.appliedInterval < 1 ? 1 : 0),
+                        style: tick,
+                      ),
+                    ),
                   ),
                 ),
-              ),
-              bottomTitles: AxisTitles(
-                axisNameWidget: Text(
-                  'Elapsed drive time (${minutes ? 'min' : 's'})',
-                  style: tick,
-                ),
-                axisNameSize: 24,
-                sideTitles: SideTitles(
-                  showTitles: true,
-                  reservedSize: 22,
-                  minIncluded: false,
-                  maxIncluded: false,
-                  getTitlesWidget: (value, meta) => Text(
-                    value.toStringAsFixed(meta.appliedInterval < 1 ? 1 : 0),
-                    style: tick,
-                  ),
-                ),
-              ),
-            ),
-            lineBarsData: [
-              if (hasLimits)
-                for (final spots in [lower, upper])
+                lineBarsData: [
+                  if (hasLimits)
+                    for (final spots in [lower, upper])
+                      LineChartBarData(
+                        spots: spots,
+                        color: limit,
+                        dashArray: limitDash,
+                        barWidth: 1.5,
+                        dotData: const FlDotData(show: false),
+                      ),
                   LineChartBarData(
-                    spots: spots,
-                    color: limit,
-                    dashArray: limitDash,
-                    barWidth: 1.5,
-                    dotData: const FlDotData(show: false),
+                    spots: measured,
+                    barWidth: 2,
+                    color: ink,
+                    dotData: FlDotData(
+                      show: true,
+                      checkToShowDot: (spot, _) => isolated.contains(spot),
+                      getDotPainter: (_, _, _, _) => FlDotCirclePainter(
+                        radius: 2,
+                        color: ink,
+                        strokeWidth: 0,
+                      ),
+                    ),
                   ),
-              LineChartBarData(
-                spots: measured,
-                barWidth: 2,
-                color: ink,
-                dotData: FlDotData(
-                  show: true,
-                  checkToShowDot: (spot, _) => isolated.contains(spot),
-                  getDotPainter: (_, _, _, _) =>
-                      FlDotCirclePainter(radius: 2, color: ink, strokeWidth: 0),
-                ),
-              ),
-            ],
-            betweenBarsData: [
-              if (hasLimits)
-                BetweenBarsData(
-                  fromIndex: 0,
-                  toIndex: 1,
-                  color: limit.withValues(alpha: .13),
-                ),
-            ],
-            lineTouchData: LineTouchData(
-              touchTooltipData: LineTouchTooltipData(
-                fitInsideHorizontally: true,
-                fitInsideVertically: true,
-                getTooltipColor: (_) => theme.colorScheme.inverseSurface,
-                getTooltipItems: (spots) => [
-                  for (final spot in spots)
-                    LineTooltipItem(
-                      '${!hasLimits || spot.barIndex == 2
-                          ? 'Recorded'
-                          : spot.barIndex == 0
-                          ? 'Lower limit'
-                          : 'Upper limit'}  ${spot.y.toStringAsFixed(2)} $unit',
-                      TextStyle(color: theme.colorScheme.onInverseSurface),
+                ],
+                betweenBarsData: [
+                  if (hasLimits)
+                    BetweenBarsData(
+                      fromIndex: 0,
+                      toIndex: 1,
+                      color: limit.withValues(alpha: .13),
                     ),
                 ],
+                lineTouchData: LineTouchData(
+                  touchTooltipData: LineTouchTooltipData(
+                    fitInsideHorizontally: true,
+                    fitInsideVertically: true,
+                    getTooltipColor: (_) => theme.colorScheme.inverseSurface,
+                    getTooltipItems: (spots) => [
+                      for (final spot in spots)
+                        LineTooltipItem(
+                          '${!hasLimits || spot.barIndex == 2
+                              ? 'Recorded'
+                              : spot.barIndex == 0
+                              ? 'Lower limit'
+                              : 'Upper limit'}  ${spot.y.toStringAsFixed(2)} $unit',
+                          TextStyle(color: theme.colorScheme.onInverseSurface),
+                        ),
+                    ],
+                  ),
+                ),
               ),
+              duration: Duration.zero,
             ),
           ),
-          duration: Duration.zero,
-        ),
-      ),
+        );
+      },
     );
   }
 }
