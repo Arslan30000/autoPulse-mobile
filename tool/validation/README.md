@@ -68,6 +68,12 @@ python tool/validation/sensor_regression.py --model ridge `
   --out ml/output/direct-sensor-ridge
 ```
 
-Use `--model boosted` for the histogram gradient-boosted reference. Supply
-`--intake-leak-cases` with the earlier fault-informed CSV to include those two
-additional Civic replay cases. Recordings and generated outputs remain local.
+Use `--model boosted` for the histogram gradient-boosted reference. The other
+choices are `polynomial-ridge`, `random-forest`, `xgboost`, `extra-trees`,
+`svr`, and `huber`. Use a different output folder per model. The XGBoost
+option also requires the `xgboost` module. The CPU-only package is sufficient.
+
+All models use the same inputs and dates with fixed settings. Each calibrates
+its own alert bands on the same checking drives. Supply `--intake-leak-cases`
+with the earlier fault-informed CSV to include those two additional Civic
+replays. Recordings and generated outputs remain local.

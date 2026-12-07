@@ -6,11 +6,13 @@ from collections import Counter
 
 import numpy as np
 import pandas as pd
-from sklearn.ensemble import HistGradientBoostingRegressor
+from sklearn.compose import TransformedTargetRegressor
+from sklearn.ensemble import ExtraTreesRegressor, HistGradientBoostingRegressor, RandomForestRegressor
 from sklearn.impute import SimpleImputer
-from sklearn.linear_model import Ridge
+from sklearn.linear_model import HuberRegressor, Ridge
 from sklearn.pipeline import make_pipeline
-from sklearn.preprocessing import StandardScaler
+from sklearn.preprocessing import PolynomialFeatures, StandardScaler
+from sklearn.svm import SVR
 
 targets = {
     '04': ('engine_load', 'pp', 10, 0, 100),
@@ -175,12 +177,56 @@ def possible_streak(index, group, allowed):
     return False
 
 
+MODEL_NAMES = (
+    'ridge', 'boosted', 'polynomial-ridge', 'random-forest',
+    'xgboost', 'extra-trees', 'svr', 'huber',
+)
+
+
 def build_model(name):
     if name == 'ridge':
         return make_pipeline(SimpleImputer(strategy='median'), StandardScaler(), Ridge(alpha=.2))
-    return HistGradientBoostingRegressor(
-        loss='absolute_error', max_iter=120, max_leaf_nodes=15,
-        min_samples_leaf=25, l2_regularization=1, early_stopping=False, random_state=0,
+    if name == 'boosted':
+        return HistGradientBoostingRegressor(
+            loss='absolute_error', max_iter=120, max_leaf_nodes=15,
+            min_samples_leaf=25, l2_regularization=1, early_stopping=False, random_state=0,
+        )
+    if name == 'polynomial-ridge':
+        return make_pipeline(
+            SimpleImputer(strategy='median'), StandardScaler(),
+            PolynomialFeatures(degree=2, include_bias=False),
+            Ridge(alpha=10),
+        )
+    if name == 'random-forest':
+        return make_pipeline(
+            SimpleImputer(strategy='median'),
+            RandomForestRegressor(n_estimators=180, max_depth=14, min_samples_leaf=10,
+                                  random_state=0, n_jobs=2),
+        )
+    if name == 'extra-trees':
+        return make_pipeline(
+            SimpleImputer(strategy='median'),
+            ExtraTreesRegressor(n_estimators=180, max_depth=18, min_samples_leaf=6,
+                                random_state=0, n_jobs=2),
+        )
+    if name == 'xgboost':
+        from xgboost import XGBRegressor
+
+        return XGBRegressor(
+            objective='reg:absoluteerror', tree_method='hist',
+            n_estimators=160, max_depth=4, learning_rate=.05,
+            min_child_weight=12, reg_lambda=2, subsample=.9,
+            colsample_bytree=.9, random_state=0, n_jobs=2,
+        )
+    if name == 'svr':
+        estimator = SVR(kernel='rbf', C=10, epsilon=.1)
+    elif name == 'huber':
+        estimator = HuberRegressor(epsilon=1.35, max_iter=1000)
+    else:
+        raise ValueError(f'Unknown model: {name}')
+    return TransformedTargetRegressor(
+        regressor=make_pipeline(SimpleImputer(strategy='median'), StandardScaler(), estimator),
+        transformer=StandardScaler(),
     )
 
 
@@ -189,7 +235,7 @@ def main():
     parser.add_argument('--yaris-full', type=Path, required=True)
     parser.add_argument('--honda-fit', type=Path, required=True)
     parser.add_argument('--honda-civic', type=Path, required=True)
-    parser.add_argument('--model', choices=['ridge', 'boosted'], required=True)
+    parser.add_argument('--model', choices=MODEL_NAMES, required=True)
     parser.add_argument('--intake-leak-cases', type=Path, help='Optional CSV of earlier paired Civic intake-leak windows.')
     parser.add_argument('--out', type=Path, required=True)
     args = parser.parse_args()
