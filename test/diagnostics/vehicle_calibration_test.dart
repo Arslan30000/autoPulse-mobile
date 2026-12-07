@@ -177,9 +177,13 @@ void main() {
         for (final e in {
           ObdParameter.rpm: cruising ? 2100 : 900,
           ObdParameter.speed: cruising ? 45 : 0,
-          ObdParameter.load: 30,
+          ObdParameter.load: 30 + offset,
           ObdParameter.throttle: cruising ? 18 : 8,
-          ObdParameter.maf: (cruising ? 8 : 3) + offset,
+          ObdParameter.maf: cruising ? 8 : 3,
+          ObdParameter.coolant: 85,
+          ObdParameter.intake: 25,
+          ObdParameter.shortTrim: 2,
+          ObdParameter.longTrim: -2,
         }.entries) {
           batch.insert('samples', {
             'session_id': id,

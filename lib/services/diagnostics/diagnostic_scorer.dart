@@ -16,6 +16,8 @@ const diagnosticSignals = <int, (double, int, double, double)>{
   4: (10, 3, 0, 100),
 };
 
+const _yarisLoadInputs = [16, 5, 15, 6, 7];
+
 ObdParameter signalParameter(int pid) =>
     ObdParameter.values.firstWhere((parameter) => parameter.pid == pid);
 
@@ -59,6 +61,8 @@ List<DiagnosticWindow> diagnosticWindows(
   final windows = <DiagnosticWindow>[];
   final atomic = evaluator is BaselineContextEvaluator;
   final loadProfile = evaluator is BaselineContextEvaluator && evaluator.load;
+  final allSensors =
+      evaluator is BaselineContextEvaluator && evaluator.allSensors;
   var cursor = 0;
   var previousBucket = -1;
   try {
@@ -109,6 +113,7 @@ List<DiagnosticWindow> diagnosticWindows(
         final features = buffer.extract(at);
         final supported =
             features != null &&
+            (!allSensors || _yarisLoadInputs.every(values.containsKey)) &&
             (loadProfile
                 ? features.rpm >= 500
                 : state.state.isOperating && state.state.name != 'engineOff');
@@ -143,6 +148,8 @@ List<DiagnosticWindow> diagnosticWindows(
                     loadProfile
                         ? features.acceleration
                         : math.min(elapsed, 600) / 600,
+                    if (allSensors)
+                      for (final pid in _yarisLoadInputs) values[pid]! / 100,
                   ]
                 : [],
             values,
@@ -171,10 +178,10 @@ double diagnosticExpected(Map model, List<double> x) {
     for (final raw in model['prototypes'] as List) {
       final row = List<num>.from(raw as List);
       var distance = 0.0;
-      for (var i = 1; i < 5; i++) {
+      for (var i = 1; i < x.length; i++) {
         distance += math.pow((x[i] - row[i - 1]) / scales[i - 1], 2).toDouble();
       }
-      neighbors.add((distance, row[4].toDouble()));
+      neighbors.add((distance, row.last.toDouble()));
     }
     neighbors.sort((a, b) => a.$1.compareTo(b.$1));
     // Include all exact-distance ties: a CSV/source ordering must not select
@@ -197,7 +204,7 @@ double diagnosticExpected(Map model, List<double> x) {
 }
 
 List<double> _ridge(List<DiagnosticWindow> rows, int pid) {
-  const size = 5;
+  final size = rows.first.inputs.length;
   final a = List.generate(size, (_) => List.filled(size + 1, 0.0));
   for (final row in rows) {
     for (var i = 0; i < size; i++) {
@@ -234,10 +241,14 @@ List<double> _ridge(List<DiagnosticWindow> rows, int pid) {
 }
 
 /// A candidate only. The caller qualifies its source using ECU scan evidence.
-Map<String, dynamic> fitDiagnosticReference(List<DiagnosticWindow> windows) {
+Map<String, dynamic> fitDiagnosticReference(
+  List<DiagnosticWindow> windows, {
+  int? targetPid,
+}) {
   final models = <String, dynamic>{};
   for (final entry in diagnosticSignals.entries) {
     final pid = entry.key;
+    if (targetPid != null && pid != targetPid) continue;
     final groups = <String, List<DiagnosticWindow>>{};
     for (final window in windows) {
       final context = window.context;
