@@ -66,7 +66,7 @@ Map<String, num?> _metrics(List<(double, double)> pairs) {
 }
 
 void main() {
-  test('Yaris PID 04 prediction on the latest eligible UTC recording day', () {
+  test('Yaris PID 04 prediction on held-out recording days', () {
     final root = Platform.environment['YARIS_LOAD_CSV_DIR'];
     expect(
       root,
@@ -104,12 +104,18 @@ void main() {
       greaterThanOrEqualTo(2),
       reason: 'Need two eligible days.',
     );
-    final testDay = days.last;
+    final holdoutDays = int.parse(
+      Platform.environment['YARIS_LOAD_TEST_DAYS'] ?? '1',
+    );
+    expect(holdoutDays, inInclusiveRange(1, days.length - 1));
+    final testDays = days.toList().sublist(days.length - holdoutDays).toSet();
     final fit = [
       for (final run in eligible)
-        if (run.day != testDay) ...run.usable,
+        if (!testDays.contains(run.day)) ...run.usable,
     ];
-    final testRuns = eligible.where((run) => run.day == testDay).toList();
+    final testRuns = eligible
+        .where((run) => testDays.contains(run.day))
+        .toList();
     final testWindows = [for (final run in testRuns) ...run.usable];
     final models = fitDiagnosticReference(fit)['$_pid'] as Map?;
     expect(
@@ -150,12 +156,12 @@ void main() {
             'usable_windows': usable.length,
           },
       ],
-      'fit_days_utc': days.where((day) => day != testDay).toList(),
+      'fit_days_utc': days.where((day) => !testDays.contains(day)).toList(),
       'fit_windows': fit.length,
       'fit_group_windows': {
         for (final key in models!.keys) key: models[key]['windows'],
       },
-      'test_day_utc': testDay,
+      'test_days_utc': testDays.toList(),
       'test_windows': totalWindows,
       'usable_test_windows': testWindows.length,
       'coverage_percent': 100 * pairs.length / totalWindows,
