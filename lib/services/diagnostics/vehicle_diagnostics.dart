@@ -434,13 +434,6 @@ class VehicleDiagnostics extends ChangeNotifier {
         : jsonDecode(calibrationRows.single['payload'] as String)
               as Map<String, dynamic>;
     final frozen = calibration['state'] == 'frozen';
-    final preferLoad =
-        (run.vehicle?.displayName ?? run.vehicleName).trim().toLowerCase() ==
-        'toyota yaris';
-    final yarisLoad = frozen
-        ? calibration['context_model'] ==
-              BaselineContextEvaluator.yarisLoadVersion
-        : preferLoad;
     final sourceIds = (calibration['source_sessions'] as List?) ?? [];
     final wasReference = sourceIds.contains('$id');
     final references = await db.query(
@@ -479,10 +472,6 @@ class VehicleDiagnostics extends ChangeNotifier {
               .toString();
     if (previous?['calibration_schema'] == cacheSchema &&
         previous?['presentation_schema'] == 1 &&
-        (frozen ||
-            !yarisLoad ||
-            previous?['context_model'] ==
-                BaselineContextEvaluator.yarisLoadVersion) &&
         (!frozen || previous?['preview_reference_version'] == version) &&
         previous?['vehicle_key'] == key &&
         previous?['restore_deferred'] != true &&
@@ -536,16 +525,12 @@ class VehicleDiagnostics extends ChangeNotifier {
     // trace cannot permanently hide MAF discovered while still collecting.
     final load = frozen && previousProfile != null
         ? previousProfile.endsWith('-load')
-        : preferLoad
-        ? true
         : hasMaf
         ? false
         : previousProfile?.endsWith('-load') ?? true;
     final evaluator = legacy
         ? contextOverride ??
               (adaptive ? const RulesContextEvaluator() : await _evaluator)
-        : yarisLoad
-        ? const BaselineContextEvaluator.yarisLoad()
         : BaselineContextEvaluator(load: load);
     // Keep parsing, feature replay and fitting off the Flutter UI isolate.
     final timer = Stopwatch()..start();
@@ -931,11 +916,9 @@ class VehicleDiagnostics extends ChangeNotifier {
       return {};
     }
     final evaluator = report['calibration_schema'] == 4
-        ? report['context_model'] == BaselineContextEvaluator.yarisLoadVersion
-              ? const BaselineContextEvaluator.yarisLoad()
-              : BaselineContextEvaluator(
-                  load: report['baseline_profile'] == 'engine_load',
-                )
+        ? BaselineContextEvaluator(
+            load: report['baseline_profile'] == 'engine_load',
+          )
         : contextOverride ??
               (report['calibration_schema'] == 3
                   ? const RulesContextEvaluator()

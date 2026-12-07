@@ -14,10 +14,6 @@ List<ObdSample> snapshots({bool reverse = false, double shift = 0}) {
       ObdParameter.load: 25.0 + shift + (i % 21),
       ObdParameter.throttle: 10.0 + (i % 9),
       ObdParameter.coolant: 85.0,
-      ObdParameter.maf: 6.0,
-      ObdParameter.intake: 25.0,
-      ObdParameter.shortTrim: -2.0,
-      ObdParameter.longTrim: 4.0,
     };
     for (final p in reverse ? values.keys.toList().reversed : values.keys) {
       result.add(
@@ -105,46 +101,5 @@ void main() {
         expect(b[i].values[4], a[i].values[4]! + 20);
       }
     }
-  });
-  test(
-    'Yaris load requires all extra sensors and excludes the measured load',
-    () {
-      const yaris = BaselineContextEvaluator.yarisLoad();
-      final original = diagnosticWindows(snapshots(), yaris, sparse: true);
-      final shifted = diagnosticWindows(
-        snapshots(shift: 20),
-        yaris,
-        sparse: true,
-      );
-      expect(
-        original.map((window) => window.inputs),
-        shifted.map((window) => window.inputs),
-      );
-      final usable = original.firstWhere((window) => window.context != null);
-      expect(usable.inputs.skip(5), [.06, .85, .25, -.02, .04]);
-      final missingMaf = diagnosticWindows(
-        snapshots()
-            .where((sample) => sample.parameter != ObdParameter.maf)
-            .toList(),
-        yaris,
-        sparse: true,
-      );
-      expect(missingMaf.every((window) => window.context == null), isTrue);
-    },
-  );
-  test('nearest neighbours use the extra features for the Yaris reference', () {
-    final model = {
-      'method': 'nearest_neighbors',
-      'scales': List<double>.filled(9, 1),
-      'prototypes': [
-        for (var i = 0; i < 30; i++)
-          [
-            ...List<double>.filled(8, 0),
-            i < 15 ? 0.0 : 1.0,
-            i < 15 ? 10.0 : 80.0,
-          ],
-      ],
-    };
-    expect(diagnosticExpected(model, [1, ...List<double>.filled(8, 0), 1]), 80);
   });
 }

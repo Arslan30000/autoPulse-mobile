@@ -131,10 +131,8 @@ Map<String, dynamic> emptyCalibration() => {
     if (rows == null) continue;
     (days.take(2).contains(run['day']) ? fitting : checking).addAll(rows);
   }
-  final models = fitDiagnosticReference(
-    fitting,
-    targetPid: loadProfile ? 4 : null,
-  );
+  final models = fitDiagnosticReference(fitting);
+  if (loadProfile) models.removeWhere((pid, _) => pid != '4');
   final checkedModels = <String, dynamic>{};
   for (final entry in models.entries) {
     final pid = int.parse(entry.key);
@@ -173,8 +171,7 @@ Map<String, dynamic> emptyCalibration() => {
           (sum, w) => sum + (w.values[pid]! - center).abs(),
         );
         final scales = <double>[];
-        const scaleFloors = [.1, .1, .05, .2];
-        for (var i = 1; i < fitRows.first.inputs.length; i++) {
+        for (var i = 1; i < 5; i++) {
           final mean =
               fitRows.fold<double>(0, (sum, w) => sum + w.inputs[i]) /
               fitRows.length;
@@ -184,8 +181,7 @@ Map<String, dynamic> emptyCalibration() => {
                 (sum, w) => sum + math.pow(w.inputs[i] - mean, 2),
               ) /
               fitRows.length;
-          final floor = i <= scaleFloors.length ? scaleFloors[i - 1] : .05;
-          scales.add(math.max(floor, math.sqrt(variance)));
+          scales.add(math.max([.1, .1, .05, .2][i - 1], math.sqrt(variance)));
         }
         final step = math.max(1, (fitRows.length / 1000).ceil());
         final neighbors = <String, dynamic>{
@@ -210,8 +206,7 @@ Map<String, dynamic> emptyCalibration() => {
         model['checking_mae_nearest_neighbors'] =
             neighborError / checkRows.length;
         if (medianError < ridgeError) {
-          model['coef'] = List<double>.filled(fitRows.first.inputs.length, 0)
-            ..[0] = center;
+          model['coef'] = [center, 0.0, 0.0, 0.0, 0.0];
         }
         if (neighborError < math.min(ridgeError, medianError)) {
           model.addAll(neighbors);
