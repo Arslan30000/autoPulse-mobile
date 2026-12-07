@@ -77,3 +77,31 @@ All models use the same inputs and dates with fixed settings. Each calibrates
 its own alert bands on the same checking drives. Supply `--intake-leak-cases`
 with the earlier fault-informed CSV to include those two additional Civic
 replays. Recordings and generated outputs remain local.
+
+### Results on the Yaris, Fit and Civic
+
+The eight models were compared on the same 10 held-out drives, 21
+car-and-signal checks and 292 scorable synthetic bias cases. Mean error rank
+is averaged across the 21 checks, with 1 as best, to avoid mixing different
+units. Untouched drives were used as controls and had no confirmed fault
+labels.
+
+| Model | Lowest MAE checks | Mean MAE rank | Synthetic bias cases flagged | Untouched-drive alerts |
+| --- | ---: | ---: | ---: | ---: |
+| XGBoost | 9 | 2.19 | 71 | 23 |
+| Histogram boosted trees | 7 | 2.48 | 73 | 34 |
+| Extra Trees | 2 | 3.57 | 78 | 24 |
+| Random Forest | 0 | 3.76 | 71 | 30 |
+| Support Vector Regression | 1 | 5.00 | 61 | 69 |
+| Huber Regression | 0 | 6.05 | 60 | 44 |
+| Polynomial Ridge | 0 | 6.14 | 69 | 58 |
+| Linear Ridge | 2 | 6.81 | 65 | 49 |
+
+Histogram boosted trees had the lowest engine-load MAE on the Yaris, Fit,
+and Civic at 8.16, 13.63, and 6.22 percentage points, respectively. XGBoost
+was the only candidate to report new alerts for both simulated slow-warm-up
+profiles on the Fit. Both profiles used the same held-out drive. XGBoost's
+Fit coolant MAE was 2.70 °C and it generated zero coolant alerts on the
+untouched Fit drives. The offline results establish response to the tested
+sensor changes. The production alert policy and mechanical diagnosis were
+outside this benchmark.
