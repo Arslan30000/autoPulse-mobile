@@ -1,12 +1,45 @@
 # Toyota Yaris engine-load experiment
 
-The experiment branch uses the app's engine-load profile (OBD-II PID 04) for
-new Toyota Yaris references. The model inputs are RPM, vehicle speed, throttle
-position and acceleration from recent speed readings. The observed engine load
-and MAF are excluded from the predictor vector. Existing frozen app references
-retain their original model version.
+New and rebuilt Toyota Yaris references on the experiment branch predict
+engine load (OBD-II PID 04) from all eight other signals in the archive. The
+inputs are RPM, vehicle speed, throttle position, MAF, coolant temperature,
+intake air temperature, and short- and long-term fuel trims. Acceleration is
+derived from speed. The measured engine load is the training label. Earlier
+frozen references use their recorded feature version.
 
-## Full Supabase archive rerun
+## All recorded sensors
+
+The same four November dates and five test drives used below were held out.
+The all-sensor profile had 5,300 usable fitting windows and generated predictions
+for all 1,709 usable test windows, out of 1,863 total windows. A window needs
+valid, fresh sensor readings for the extra inputs.
+
+| Held-out metric | Earlier four-input ridge | All-sensor ridge |
+| --- | ---: | ---: |
+| Mean absolute error | 12.45 pp | 12.27 pp |
+| Root mean squared error | 16.32 pp | 16.23 pp |
+| 95th-percentile absolute error | 34.87 pp | 35.02 pp |
+| R² | 0.627 | 0.632 |
+| Predictions within ±5 percentage points | 438 (25.6%) | 470 (27.5%) |
+| Predictions within ±10 percentage points | 786 (46.0%) | 840 (49.2%) |
+| Prediction coverage | 91.7% | 91.7% |
+
+All-sensor mean absolute error by context was 3.65 pp at idle, 13.03 pp in
+city driving and 9.51 pp on the highway. The results measure prediction of
+the Yaris's recorded load with contemporaneous sensor readings. The ridge
+benchmark uses the app's feature extraction and ridge candidate. Production
+selection, thresholds and mechanical-fault detection are separate checks.
+
+In an offline comparison on the same 1,709 windows, boosted trees using all
+eight sensors achieved 8.43 pp MAE, with 1,295 predictions within 10 pp. Adding
+short-term sensor changes, sensor age, and MAF per engine revolution achieved
+7.83 pp MAE and 1,304 predictions within 10 pp (76.3%). The earlier boosted
+model with fewer sensors reached 7.91 pp and 1,300 predictions within 10 pp.
+The boosted candidates were ranked on rolling validation days before the
+historical test split. In-app prediction uses the existing calibration
+and scoring algorithms.
+
+## Earlier four-input Supabase archive rerun
 
 The archive contained 22 completed recordings from 15 recording dates,
 totaling 10 hours 39 minutes and 165,873 raw OBD readings. This includes the six
@@ -83,10 +116,12 @@ repository root in PowerShell.
 ```powershell
 $env:YARIS_LOAD_CSV_DIR = 'ml/data/yaris-full'
 $env:YARIS_LOAD_TEST_DAYS = '4'
+$env:YARIS_LOAD_ALL_SENSORS = '1'
 flutter test --no-pub tool/validation/yaris_engine_load_test.dart --reporter expanded
 ```
 
-The runner holds out the requested number of latest eligible UTC recording days
-and writes metrics to `ml/output/yaris-engine-load/metrics.json`. Raw telemetry
-is kept in the ignored input directory. Use the legacy-only input folder and
-set `YARIS_LOAD_TEST_DAYS` to `1` to reproduce the initial run.
+The runner holds out the requested number of latest eligible UTC recording days.
+The all-sensor run writes `ml/output/yaris-engine-load/all-sensor-metrics.json`.
+For the prior ridge runs, set `YARIS_LOAD_ALL_SENSORS` to `0`. The output is
+`ml/output/yaris-engine-load/metrics.json`. Use the legacy-only input folder and
+hold out one day to reproduce the initial run.

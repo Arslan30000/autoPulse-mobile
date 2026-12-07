@@ -14,7 +14,10 @@ import 'package:flutter_test/flutter_test.dart';
 const _pid = 4;
 const _minimumWindows = 30;
 
-List<DiagnosticWindow> _replay(Uint8List bytes) {
+List<DiagnosticWindow> _replay(
+  Uint8List bytes,
+  BaselineContextEvaluator policy,
+) {
   final rows = parseRecordingCsv(bytes, 'yaris-experiment', 'offline');
   return diagnosticWindows(
     [
@@ -29,7 +32,7 @@ List<DiagnosticWindow> _replay(Uint8List bytes) {
           source: row['ecu_source'] as String?,
         ),
     ],
-    const BaselineContextEvaluator(load: true),
+    policy,
     sparse: true,
   );
 }
@@ -58,6 +61,7 @@ Map<String, num?> _metrics(List<(double, double)> pairs) {
     'p95_absolute_error_pp': absolute[(.95 * absolute.length).ceil() - 1],
     'mean_signed_error_pp': mean(errors),
     'r_squared': variance > 0 ? 1 - mse / variance : null,
+    'within_10_pp_windows': absolute.where((e) => e <= 10).length,
     'within_5_pp_percent':
         100 * absolute.where((e) => e <= 5).length / pairs.length,
     'within_10_pp_percent':
@@ -68,6 +72,10 @@ Map<String, num?> _metrics(List<(double, double)> pairs) {
 void main() {
   test('Yaris PID 04 prediction on held-out recording days', () {
     final root = Platform.environment['YARIS_LOAD_CSV_DIR'];
+    final allSensors = Platform.environment['YARIS_LOAD_ALL_SENSORS'] == '1';
+    final policy = allSensors
+        ? const BaselineContextEvaluator.yarisLoad()
+        : const BaselineContextEvaluator(load: true);
     expect(
       root,
       isNotNull,
@@ -86,7 +94,7 @@ void main() {
       if (!file.path.toLowerCase().endsWith('.csv')) continue;
       final bytes = file.readAsBytesSync();
       if (!seen.add(sha256.convert(bytes))) continue;
-      final windows = _replay(bytes);
+      final windows = _replay(bytes, policy);
       final day = windows.first.at.toUtc().toIso8601String().substring(0, 10);
       runs.add((
         day: day,
@@ -117,7 +125,8 @@ void main() {
         .where((run) => testDays.contains(run.day))
         .toList();
     final testWindows = [for (final run in testRuns) ...run.usable];
-    final models = fitDiagnosticReference(fit)['$_pid'] as Map?;
+    final models =
+        fitDiagnosticReference(fit, targetPid: _pid)['$_pid'] as Map?;
     expect(
       models,
       isNotNull,
@@ -148,6 +157,7 @@ void main() {
     final summary = {
       'target_pid': _pid,
       'model': 'context ridge',
+      'profile': policy.version,
       'runs': [
         for (final (:day, :windows, :usable) in runs)
           {
@@ -177,7 +187,9 @@ void main() {
       },
     };
     final json = const JsonEncoder.withIndent('  ').convert(summary);
-    final output = File('ml/output/yaris-engine-load/metrics.json');
+    final output = File(
+      'ml/output/yaris-engine-load/${allSensors ? 'all-sensor-metrics' : 'metrics'}.json',
+    );
     output.parent.createSync(recursive: true);
     output.writeAsStringSync('$json\n');
     stdout.writeln(json);

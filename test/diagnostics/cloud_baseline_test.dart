@@ -33,6 +33,10 @@ const car = Vehicle(
       ObdParameter.load: 30 + shift,
       ObdParameter.throttle: moving ? 18 : 8,
       ObdParameter.maf: moving ? 8 : 3,
+      ObdParameter.coolant: 85,
+      ObdParameter.intake: 25,
+      ObdParameter.shortTrim: 2,
+      ObdParameter.longTrim: -2,
     }.entries) {
       samples.add({
         'session_id': id,
@@ -212,6 +216,10 @@ void main() {
         final state = summary['calibration'] as Map;
         expect(state['state'], 'frozen');
         expect(state['score_pid'], 4);
+        expect(
+          state['context_model'],
+          'baseline-snapshot-v2-yaris-all-sensors-load',
+        );
         expect(state['historical_unverified'], true);
         expect(state['source_cloud_sessions'], [
           'uploaded-run-1',
