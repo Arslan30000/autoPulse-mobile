@@ -434,6 +434,9 @@ class VehicleDiagnostics extends ChangeNotifier {
         : jsonDecode(calibrationRows.single['payload'] as String)
               as Map<String, dynamic>;
     final frozen = calibration['state'] == 'frozen';
+    final preferLoad =
+        (run.vehicle?.displayName ?? run.vehicleName).trim().toLowerCase() ==
+        'toyota yaris';
     final sourceIds = (calibration['source_sessions'] as List?) ?? [];
     final wasReference = sourceIds.contains('$id');
     final references = await db.query(
@@ -472,6 +475,9 @@ class VehicleDiagnostics extends ChangeNotifier {
               .toString();
     if (previous?['calibration_schema'] == cacheSchema &&
         previous?['presentation_schema'] == 1 &&
+        (frozen ||
+            !preferLoad ||
+            previous?['baseline_profile'] == 'engine_load') &&
         (!frozen || previous?['preview_reference_version'] == version) &&
         previous?['vehicle_key'] == key &&
         previous?['restore_deferred'] != true &&
@@ -525,6 +531,8 @@ class VehicleDiagnostics extends ChangeNotifier {
     // trace cannot permanently hide MAF discovered while still collecting.
     final load = frozen && previousProfile != null
         ? previousProfile.endsWith('-load')
+        : preferLoad
+        ? true
         : hasMaf
         ? false
         : previousProfile?.endsWith('-load') ?? true;

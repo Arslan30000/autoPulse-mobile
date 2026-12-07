@@ -30,9 +30,9 @@ const car = Vehicle(
     for (final e in {
       ObdParameter.rpm: moving ? 2100 : 900,
       ObdParameter.speed: moving ? 45 : 0,
-      ObdParameter.load: 30,
+      ObdParameter.load: 30 + shift,
       ObdParameter.throttle: moving ? 18 : 8,
-      ObdParameter.maf: (moving ? 8 : 3) + shift,
+      ObdParameter.maf: moving ? 8 : 3,
     }.entries) {
       samples.add({
         'session_id': id,
@@ -211,6 +211,7 @@ void main() {
         final summary = (await pipeline.healthSummary(car.id))!;
         final state = summary['calibration'] as Map;
         expect(state['state'], 'frozen');
+        expect(state['score_pid'], 4);
         expect(state['historical_unverified'], true);
         expect(state['source_cloud_sessions'], [
           'uploaded-run-1',
@@ -230,7 +231,7 @@ void main() {
         final latest = (await store.listRecordings(ownerId))
             .firstWhere((run) => run.cloudId == 'uploaded-run-4');
         final report = (await pipeline.result(latest.id))!;
-        final trace = (await pipeline.chart(latest.id, report))[16]!;
+        final trace = (await pipeline.chart(latest.id, report))[4]!;
         expect(trace.first.seconds, 0);
         expect(trace.last.seconds, 660);
         expect(
