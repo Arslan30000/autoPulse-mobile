@@ -51,3 +51,23 @@ independent/reused-data stratum separately, including unsupported and skipped ca
 
 Curated measured results and panel instructions:
 [FYP-1 validation, 3 December](../../docs/ml/fyp1-validation-2026-12-03.md).
+
+## Per-sensor regression experiments
+
+`sensor_regression.py` trains a separate reference model for each recorded
+signal. It uses the project’s original chronological splits, sets thresholds
+on separate checking days, and reports prediction errors, alerts on untouched
+drives and detections in paired synthetic replays. It requires NumPy, pandas
+and scikit-learn. Run from the repository root.
+
+```powershell
+python tool/validation/sensor_regression.py --model ridge `
+  --yaris-full ml/data/yaris-full `
+  --honda-fit D:/FYP/autoPulse-mobile/ml/data/honda-fit `
+  --honda-civic D:/FYP/autoPulse-mobile/ml/data/honda-civic `
+  --out ml/output/direct-sensor-ridge
+```
+
+Use `--model boosted` for the histogram gradient-boosted reference. Supply
+`--intake-leak-cases` with the earlier fault-informed CSV to include those two
+additional Civic replay cases. Recordings and generated outputs remain local.
