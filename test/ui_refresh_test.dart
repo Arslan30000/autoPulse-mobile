@@ -12,7 +12,6 @@ import 'package:autopulse_ai/core/theme/app_theme.dart';
 import 'package:autopulse_ai/core/widgets/health_score_widget.dart';
 import 'package:autopulse_ai/core/widgets/live_obd_view.dart';
 import 'package:autopulse_ai/core/widgets/telemetry_gauge.dart';
-import 'package:autopulse_ai/core/widgets/vehicle_illustration.dart';
 import 'package:autopulse_ai/main.dart';
 import 'package:autopulse_ai/models/vehicle.dart';
 import 'package:autopulse_ai/navigation/app_router.dart';
@@ -96,7 +95,7 @@ void main() {
     if (!const bool.fromEnvironment('UPDATE_UI_PREVIEWS')) return;
     await tester.runAsync(() async {
       await precacheImage(
-        const AssetImage('assets/models/car/car-poster.png'),
+        const AssetImage('assets/images/vehicle-photo.png'),
         boundaryKey.currentContext!,
       );
       await precacheImage(
@@ -186,27 +185,35 @@ void main() {
     expect(tester.takeException(), isNull);
   }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
 
-  testWidgets('home scrolls across vehicle and opens diagnostics list', (
-    tester,
-  ) async {
-    phone(tester, 390);
-    ObdController.instance.setVehicle(
-      const Vehicle(make: 'Toyota', model: 'Yaris', year: 2020),
+  for (final width in [390.0, 1280.0]) {
+    testWidgets(
+      'home at $width shows a static car photo and opens diagnostics',
+      (tester) async {
+        phone(tester, width);
+        ObdController.instance.setVehicle(
+          const Vehicle(make: 'Toyota', model: 'Yaris', year: 2020),
+        );
+        await tester.pumpWidget(app(const HomeScreen()));
+        await tester.pumpAndSettle();
+        expect(find.byType(HealthScoreWidget), findsNothing);
+        expect(find.byType(TelemetryGauge), findsNothing);
+        final photo = find.image(
+          const AssetImage('assets/images/vehicle-photo.png'),
+        );
+        expect(photo, findsOneWidget);
+        expect(find.text('Explore 3D'), findsNothing);
+        await capture(tester, 'home-photo-${width.round()}');
+        await tester.drag(photo, const Offset(0, -280));
+        await tester.pumpAndSettle();
+        await tester.ensureVisible(find.text('Diagnostics'));
+        await tester.tap(find.text('Diagnostics'));
+        await tester.pumpAndSettle();
+        expect(find.text('Diagnostics destination'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      },
+      variant: TargetPlatformVariant.only(TargetPlatform.windows),
     );
-    await tester.pumpWidget(app(const HomeScreen()));
-    await tester.pumpAndSettle();
-    expect(find.byType(HealthScoreWidget), findsNothing);
-    expect(find.byType(TelemetryGauge), findsNothing);
-    await capture(tester, 'home-390');
-    await tester.drag(find.byType(VehicleIllustration), const Offset(0, -280));
-    await tester.pumpAndSettle();
-    await capture(tester, 'home-toolkit-390');
-    await tester.ensureVisible(find.text('Diagnostics'));
-    await tester.tap(find.text('Diagnostics'));
-    await tester.pumpAndSettle();
-    expect(find.text('Diagnostics destination'), findsOneWidget);
-    expect(tester.takeException(), isNull);
-  }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
+  }
 
   testWidgets('live monitor has three disconnected gauges', (tester) async {
     phone(tester, 390);

@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import 'package:autopulse_ai/core/theme/app_colors.dart';
 import 'package:autopulse_ai/core/theme/app_text_styles.dart';
 import 'package:autopulse_ai/core/widgets/brand_mark.dart';
-import 'package:autopulse_ai/core/widgets/vehicle_illustration.dart';
 import 'package:autopulse_ai/core/widgets/connection_sheet.dart';
 import 'package:autopulse_ai/navigation/app_router.dart';
 import 'package:autopulse_ai/services/account_service.dart';
@@ -142,53 +141,44 @@ class HomeScreen extends StatelessWidget {
                           ],
                         ),
                       ),
-                      const VehicleIllustration(height: 280),
                       Padding(
-                        padding: const EdgeInsets.fromLTRB(20, 0, 12, 14),
-                        child: Row(
-                          children: [
-                            Expanded(
-                              child: ListenableBuilder(
-                                listenable: ObdController.instance,
-                                builder: (_, _) => Row(
-                                  children: [
-                                    Icon(
-                                      Icons.circle,
-                                      size: 7,
-                                      color: ObdController.instance.isReady
-                                          ? AppColors.success
-                                          : AppColors.textTertiary,
-                                    ),
-                                    const SizedBox(width: 7),
-                                    Flexible(
-                                      child: Text(
-                                        ObdController.instance.isReady
-                                            ? 'Receiving vehicle data'
-                                            : 'Disconnected',
-                                        style: AppTextStyles.bodySmall,
-                                      ),
-                                    ),
-                                  ],
+                        padding: const EdgeInsets.fromLTRB(20, 20, 20, 18),
+                        child: ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 460),
+                          child: AspectRatio(
+                            aspectRatio: 16 / 9,
+                            child: Image.asset(
+                              'assets/images/vehicle-photo.png',
+                              fit: BoxFit.contain,
+                              excludeFromSemantics: true,
+                            ),
+                          ),
+                        ),
+                      ),
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
+                        child: ListenableBuilder(
+                          listenable: ObdController.instance,
+                          builder: (_, _) => Row(
+                            children: [
+                              Icon(
+                                Icons.circle,
+                                size: 7,
+                                color: ObdController.instance.isReady
+                                    ? AppColors.success
+                                    : AppColors.textTertiary,
+                              ),
+                              const SizedBox(width: 7),
+                              Flexible(
+                                child: Text(
+                                  ObdController.instance.isReady
+                                      ? 'Receiving vehicle data'
+                                      : 'Disconnected',
+                                  style: AppTextStyles.bodySmall,
                                 ),
                               ),
-                            ),
-                            TextButton.icon(
-                              onPressed: () => Navigator.push(
-                                context,
-                                MaterialPageRoute<void>(
-                                  builder: (_) => const VehiclePreviewScreen(),
-                                ),
-                              ),
-                              icon: const Icon(
-                                Icons.view_in_ar_rounded,
-                                size: 16,
-                              ),
-                              label: const Text(
-                                'Explore 3D',
-                                style: TextStyle(fontSize: 12),
-                              ),
-                            ),
-                          ],
+                            ],
+                          ),
                         ),
                       ),
                     ],
