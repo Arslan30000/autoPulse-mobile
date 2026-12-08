@@ -1,3 +1,6 @@
+import 'dart:async';
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:autopulse_ai/repositories/obd_recording_repository.dart';
 import 'package:autopulse_ai/services/recording_sync_service.dart';
@@ -11,10 +14,117 @@ import 'package:autopulse_ai/core/theme/app_text_styles.dart';
 import 'package:autopulse_ai/models/obd.dart';
 import 'package:autopulse_ai/services/obd/obd_controller.dart';
 
-class LiveObdView extends StatelessWidget {
+class LiveObdView extends StatefulWidget {
   final String title;
   final ObdController controller;
-  const LiveObdView({super.key, required this.title, required this.controller});
+  final bool showDemo;
+  const LiveObdView({
+    super.key,
+    required this.title,
+    required this.controller,
+    this.showDemo = false,
+  });
+
+  @override
+  State<LiveObdView> createState() => _LiveObdViewState();
+}
+
+class _LiveObdViewState extends State<LiveObdView> {
+  ObdController get controller => widget.controller;
+  Timer? _demoTimer;
+  DateTime? _demoStarted;
+  int _demoTick = 0;
+  bool _active = true;
+
+  bool get _canDemo =>
+      _active && widget.showDemo && !controller.isReady && !controller.isBusy;
+  bool get _demo => _demoStarted != null && _canDemo;
+
+  @override
+  void initState() {
+    super.initState();
+    controller.addListener(_stopDemoOnConnection);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _active = TickerMode.of(context);
+    if (!_active) _stopDemo();
+  }
+
+  @override
+  void didUpdateWidget(LiveObdView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.controller != controller) {
+      oldWidget.controller.removeListener(_stopDemoOnConnection);
+      controller.addListener(_stopDemoOnConnection);
+      _stopDemo();
+    }
+    if (!_canDemo) _stopDemo();
+  }
+
+  @override
+  void dispose() {
+    _stopDemo();
+    controller.removeListener(_stopDemoOnConnection);
+    super.dispose();
+  }
+
+  void _stopDemo() {
+    _demoTimer?.cancel();
+    _demoTimer = null;
+    _demoStarted = null;
+  }
+
+  void _stopDemoOnConnection() {
+    if (!_canDemo) _stopDemo();
+  }
+
+  void _toggleDemo() => setState(() {
+    if (_demo) {
+      _stopDemo();
+    } else if (_canDemo) {
+      _demoStarted = DateTime.now();
+      _demoTick = 0;
+      _demoTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+        setState(() => _demoTick++);
+      });
+    }
+  });
+
+  double _simulatedValue(ObdParameter parameter, int tick) {
+    final motion = (1 + math.sin(tick / 5 - math.pi / 2)) / 2;
+    return switch (parameter) {
+      ObdParameter.speed => 58 * motion,
+      ObdParameter.rpm => 780 + 2300 * motion,
+      ObdParameter.coolant => 83 + 5 * motion,
+      ObdParameter.intake => 26 + 4 * motion,
+      ObdParameter.load => 20 + 40 * motion,
+      ObdParameter.throttle => 12 + 32 * motion,
+      ObdParameter.maf => 3 + 18 * motion,
+      ObdParameter.map => 30 + 42 * motion,
+      ObdParameter.shortTrim => 2.5 * math.sin(tick / 4),
+      ObdParameter.longTrim => 1.5,
+    };
+  }
+
+  List<ObdSample> get _demoRpmHistory {
+    final first = math.max(0, _demoTick - 59);
+    return List.generate(_demoTick - first + 1, (index) {
+      final tick = first + index;
+      final at = _demoStarted!.add(Duration(seconds: tick));
+      return ObdSample(
+        parameter: ObdParameter.rpm,
+        value: _simulatedValue(ObdParameter.rpm, tick),
+        status: ObdSampleStatus.valid,
+        requestedAt: at,
+        receivedAt: at,
+        latencyMs: 0,
+      );
+    });
+  }
+
   Future<void> _recordings(BuildContext context) async {
     final repository = controller.repository;
     if (repository is! RecordingStore) {
@@ -49,7 +159,7 @@ class LiveObdView extends StatelessWidget {
       listenable: obd,
       builder: (context, _) => Scaffold(
         appBar: AppBar(
-          title: Text(title),
+          title: Text(widget.title),
           actions: [
             IconButton(
               tooltip: 'Diagnostic trouble codes',
@@ -101,7 +211,11 @@ class LiveObdView extends StatelessWidget {
                             borderRadius: BorderRadius.circular(20),
                           ),
                           child: Text(
-                            obd.isReady ? 'LIVE' : 'OFFLINE',
+                            _demo
+                                ? 'DEMO · SIMULATED'
+                                : obd.isReady
+                                ? 'LIVE'
+                                : 'OFFLINE',
                             style: AppTextStyles.labelSmall.copyWith(
                               color: obd.isReady
                                   ? AppColors.success
@@ -211,8 +325,8 @@ class LiveObdView extends StatelessWidget {
                               ),
                           itemBuilder: (context, index) {
                             final p = otherParameters[index];
-                            final sample = obd.samples[p];
-                            final valid = _valid(p);
+                            final value = _value(p);
+                            final valid = value != null;
                             final quality = _quality(p);
                             return Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
@@ -221,9 +335,7 @@ class LiveObdView extends StatelessWidget {
                                   child: TelemetryCard(
                                     label: p.label,
                                     value: valid
-                                        ? sample!.value!.toStringAsFixed(
-                                            p.decimals,
-                                          )
+                                        ? value.toStringAsFixed(p.decimals)
                                         : '--',
                                     unit: p.unit,
                                     icon: _icon(p),
@@ -256,11 +368,24 @@ class LiveObdView extends StatelessWidget {
                     ),
                     const SizedBox(height: 12),
                     ObdTelemetryChart(
-                      samples: obd.rpmHistory,
+                      key: ValueKey(_demo),
+                      samples: _demo ? _demoRpmHistory : obd.rpmHistory,
                       parameter: ObdParameter.rpm,
                       live: true,
                     ),
                     const SizedBox(height: 24),
+                    if (_canDemo)
+                      Center(
+                        child: OutlinedButton.icon(
+                          onPressed: _toggleDemo,
+                          icon: Icon(
+                            _demo
+                                ? Icons.stop_rounded
+                                : Icons.play_arrow_rounded,
+                          ),
+                          label: Text(_demo ? 'Stop demo' : 'Start demo'),
+                        ),
+                      ),
                   ],
                 ),
               ),
@@ -275,9 +400,9 @@ class LiveObdView extends StatelessWidget {
     width: double.infinity,
     padding: EdgeInsets.fromLTRB(
       featured ? 20 : 10,
-      16,
+      10,
       featured ? 20 : 10,
-      14,
+      10,
     ),
     decoration: BoxDecoration(
       gradient: LinearGradient(
@@ -296,7 +421,7 @@ class LiveObdView extends StatelessWidget {
     ),
     child: Center(
       child: ConstrainedBox(
-        constraints: BoxConstraints(maxWidth: featured ? 270 : 210),
+        constraints: BoxConstraints(maxWidth: featured ? 192 : 156),
         child: TelemetryGauge(
           label: p == ObdParameter.rpm
               ? 'Engine RPM'
@@ -304,7 +429,7 @@ class LiveObdView extends StatelessWidget {
               ? 'Speed'
               : 'Coolant',
           unit: p == ObdParameter.coolant ? '\u00b0C' : p.unit,
-          value: _valid(p) ? controller.samples[p]!.value : null,
+          value: _value(p),
           quality: _quality(p),
           minimum: p == ObdParameter.coolant ? -40 : 0,
           maximum: p == ObdParameter.rpm
@@ -336,6 +461,13 @@ class LiveObdView extends StatelessWidget {
 
   bool _stale(ObdSample sample) =>
       DateTime.now().difference(sample.receivedAt) > const Duration(seconds: 6);
+
+  double? _value(ObdParameter p) => _demo
+      ? _simulatedValue(p, _demoTick)
+      : _valid(p)
+      ? controller.samples[p]!.value
+      : null;
+
   bool _valid(ObdParameter p) {
     final sample = controller.samples[p];
     return controller.isReady &&
@@ -348,6 +480,7 @@ class LiveObdView extends StatelessWidget {
   }
 
   String _quality(ObdParameter p) {
+    if (_demo) return 'Simulated';
     final sample = controller.samples[p];
     if (!controller.isReady) return 'Disconnected';
     if (!controller.supported.contains(p)) return 'Not supported';

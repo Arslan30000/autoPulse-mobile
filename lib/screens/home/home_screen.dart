@@ -171,6 +171,47 @@ class HomeScreen extends StatelessWidget {
                     ],
                   ),
                 ),
+                const SizedBox(height: 16),
+                ListenableBuilder(
+                  listenable: ObdController.instance,
+                  builder: (context, _) {
+                    final obd = ObdController.instance;
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        FilledButton.icon(
+                          onPressed: obd.recordingBusy || obd.isBusy
+                              ? null
+                              : obd.isRecording
+                              ? obd.stopRecording
+                              : obd.isReady
+                              ? obd.startRecording
+                              : () => showConnectionSheet(
+                                  context,
+                                  controller: obd,
+                                ),
+                          icon: Icon(
+                            obd.isRecording
+                                ? Icons.stop_rounded
+                                : Icons.fiber_manual_record,
+                            size: 18,
+                          ),
+                          label: Text(
+                            obd.isRecording ? 'Stop recording' : 'Record drive',
+                          ),
+                        ),
+                        if (obd.storageError case final error?)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 8),
+                            child: Text(
+                              error,
+                              style: const TextStyle(color: AppColors.danger),
+                            ),
+                          ),
+                      ],
+                    );
+                  },
+                ),
                 const SizedBox(height: 28),
                 Text('Tools', style: AppTextStyles.titleLarge),
                 const SizedBox(height: 16),

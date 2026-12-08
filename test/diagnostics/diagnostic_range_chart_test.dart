@@ -34,6 +34,20 @@ class _FixtureDiagnostics extends VehicleDiagnostics {
         high: 9,
       ),
       (
+        seconds: 15,
+        context: 'steadyCruise:ordinary:initial',
+        value: 8,
+        low: null,
+        high: null,
+      ),
+      (
+        seconds: 20,
+        context: 'steadyCruise:ordinary:initial',
+        value: 8,
+        low: 5,
+        high: 9,
+      ),
+      (
         seconds: 30,
         context: 'steadyCruise:ordinary:initial',
         value: 8,
@@ -228,8 +242,21 @@ void main() {
     );
     await tester.pumpAndSettle();
     final chart = tester.widget<LineChart>(find.byType(LineChart));
-    expect(chart.data.lineBarsData.map((bar) => bar.spots[2].y), [6, 9, 10]);
-    expect(chart.data.lineBarsData.last.spots[3], FlSpot.nullSpot);
+    final bars = chart.data.lineBarsData;
+    expect(bars.take(3).map((bar) => bar.spots[2].y), [6, 9, 10]);
+    expect(bars[0].spots[3], FlSpot.nullSpot);
+    expect(bars[2].spots[5], FlSpot.nullSpot);
+    expect(bars[3].spots, [
+      const FlSpot(10, 6),
+      const FlSpot(20, 5),
+      FlSpot.nullSpot,
+    ]);
+    expect(bars[4].spots, [
+      const FlSpot(10, 9),
+      const FlSpot(20, 9),
+      FlSpot.nullSpot,
+    ]);
+    expect(chart.data.betweenBarsData, hasLength(1));
     expect(find.text('Upper and lower limits'), findsOneWidget);
     await tester.tap(find.byTooltip('Zoom in'));
     await tester.pump();

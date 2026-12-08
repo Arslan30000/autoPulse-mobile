@@ -40,7 +40,11 @@ void main() {
         expect(controller.samples.length, 10);
         await tester.pumpWidget(
           MaterialApp(
-            home: LiveObdView(title: 'Live monitor', controller: controller),
+            home: LiveObdView(
+              title: 'Live monitor',
+              controller: controller,
+              showDemo: true,
+            ),
           ),
         );
         await tester.pump(const Duration(milliseconds: 400));
@@ -52,6 +56,7 @@ void main() {
         expect(gauge('Engine RPM').value, 1726);
         expect(gauge('Speed').value, 128);
         expect(gauge('Coolant').value, 88);
+        expect(find.text('Start demo'), findsNothing);
         double lastRpm() => tester
             .widget<LineChart>(find.byType(LineChart))
             .data
@@ -124,7 +129,7 @@ void main() {
       final speed = find.byWidgetPredicate(
         (w) => w is TelemetryGauge && w.label == 'Speed',
       );
-      expect(tester.getSize(speed).width, greaterThanOrEqualTo(240));
+      expect(tester.getSize(speed).width, lessThanOrEqualTo(192));
       expect(tester.takeException(), isNull);
       await tester.drag(
         find.byType(SingleChildScrollView),
@@ -140,6 +145,49 @@ void main() {
       await transport.close();
     });
   }
+  testWidgets('offline demo updates gauges and stops on connection', (
+    tester,
+  ) async {
+    GoogleFonts.config.allowRuntimeFetching = false;
+    final transport = FakeBluetoothTransport();
+    final controller = _GaugeController(transport);
+    final repository = controller.repository as MemoryRecordingRepository;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: LiveObdView(
+          title: 'Live monitor',
+          controller: controller,
+          showDemo: true,
+        ),
+      ),
+    );
+    final startDemo = find.text('Start demo');
+    expect(startDemo.hitTestable(), findsNothing);
+    await tester.ensureVisible(startDemo);
+    expect(startDemo.hitTestable(), findsOneWidget);
+    await tester.tap(startDemo);
+    await tester.pump();
+    expect(find.text('DEMO · SIMULATED'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 4));
+    final speed = tester.widget<TelemetryGauge>(
+      find.byWidgetPredicate((w) => w is TelemetryGauge && w.label == 'Speed'),
+    );
+    expect(speed.value, greaterThan(0));
+    expect(repository.starts, 0);
+    expect(repository.samples, isEmpty);
+    controller.status = ObdConnectionStatus.connecting;
+    controller.publish();
+    await tester.pump();
+    expect(find.text('Stop demo'), findsNothing);
+    expect(find.text('Start demo'), findsNothing);
+    controller.status = ObdConnectionStatus.disconnected;
+    controller.publish();
+    await tester.pump();
+    expect(find.text('Start demo'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+    controller.dispose();
+    await transport.close();
+  });
   testWidgets(
     'gauges distinguish valid, unsupported, stale, and NO DATA readings',
     (tester) async {

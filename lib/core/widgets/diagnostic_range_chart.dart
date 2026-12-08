@@ -106,6 +106,8 @@ class _DiagnosticRangeChartState extends State<DiagnosticRangeChart> {
           .skip(1)
           .any((entry) => entry.$2.seconds - shown[entry.$1 - 1].seconds > 5.1);
       final hasModel = shown.any((p) => p.low != null);
+      final incompleteModel =
+          hasModel && shown.any((p) => p.low == null || p.high == null);
       final previous =
           (widget.report['previous_ranges'] as Map?)?['$pid'] as Map?;
       final historical = selected == null ? null : previous?[selected] as Map?;
@@ -230,6 +232,11 @@ class _DiagnosticRangeChartState extends State<DiagnosticRangeChart> {
                 : 'No comparison limits are available for this selection.',
             style: Theme.of(context).textTheme.bodySmall,
           ),
+          if (incompleteModel)
+            Text(
+              'Faint connectors mark intervals where the model could not assess the readings.',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
         ],
       );
     },
@@ -258,6 +265,8 @@ class _DiagnosticRangeChartState extends State<DiagnosticRangeChart> {
     final measured = <FlSpot>[];
     final lower = <FlSpot>[];
     final upper = <FlSpot>[];
+    final lowerConnectors = <FlSpot>[];
+    final upperConnectors = <FlSpot>[];
     final isolated = <FlSpot>{};
     final low = (band?['low'] as num?)?.toDouble();
     final high = (band?['high'] as num?)?.toDouble();
@@ -265,6 +274,8 @@ class _DiagnosticRangeChartState extends State<DiagnosticRangeChart> {
     final minutes = points.last.seconds >= 120;
     final divisor = minutes ? 60 : 1;
     double? last;
+    (FlSpot, FlSpot)? lastBand;
+    var missingBand = false;
     var minY = points.first.value;
     var maxY = minY;
     var segmentSize = 0;
@@ -278,6 +289,8 @@ class _DiagnosticRangeChartState extends State<DiagnosticRangeChart> {
           upper.add(FlSpot.nullSpot);
         }
         segmentSize = 0;
+        lastBand = null;
+        missingBand = false;
       }
       last = p.seconds;
       segmentSize++;
@@ -285,8 +298,21 @@ class _DiagnosticRangeChartState extends State<DiagnosticRangeChart> {
       final bottom = p.low ?? low;
       final top = p.high ?? high;
       if (hasLimits) {
-        lower.add(bottom == null ? FlSpot.nullSpot : FlSpot(x, bottom));
-        upper.add(top == null ? FlSpot.nullSpot : FlSpot(x, top));
+        if (bottom == null || top == null) {
+          lower.add(FlSpot.nullSpot);
+          upper.add(FlSpot.nullSpot);
+          missingBand = true;
+        } else {
+          final pair = (FlSpot(x, bottom), FlSpot(x, top));
+          if (missingBand && lastBand != null) {
+            lowerConnectors.addAll([lastBand.$1, pair.$1, FlSpot.nullSpot]);
+            upperConnectors.addAll([lastBand.$2, pair.$2, FlSpot.nullSpot]);
+          }
+          lower.add(pair.$1);
+          upper.add(pair.$2);
+          lastBand = pair;
+          missingBand = false;
+        }
       }
       minY = math.min(minY, math.min(p.value, bottom ?? p.value));
       maxY = math.max(maxY, math.max(p.value, top ?? p.value));
@@ -383,6 +409,15 @@ class _DiagnosticRangeChartState extends State<DiagnosticRangeChart> {
                       ),
                     ),
                   ),
+                  for (final spots in [lowerConnectors, upperConnectors])
+                    if (spots.isNotEmpty)
+                      LineChartBarData(
+                        spots: spots,
+                        color: limit.withValues(alpha: .55),
+                        barWidth: 1.4,
+                        dashArray: [2, 5],
+                        dotData: const FlDotData(show: false),
+                      ),
                 ],
                 betweenBarsData: [
                   if (hasLimits)
@@ -399,14 +434,19 @@ class _DiagnosticRangeChartState extends State<DiagnosticRangeChart> {
                     getTooltipColor: (_) => theme.colorScheme.inverseSurface,
                     getTooltipItems: (spots) => [
                       for (final spot in spots)
-                        LineTooltipItem(
-                          '${!hasLimits || spot.barIndex == 2
-                              ? 'Recorded'
-                              : spot.barIndex == 0
-                              ? 'Lower limit'
-                              : 'Upper limit'}  ${spot.y.toStringAsFixed(2)} $unit',
-                          TextStyle(color: theme.colorScheme.onInverseSurface),
-                        ),
+                        if (spot.barIndex > 2)
+                          null
+                        else
+                          LineTooltipItem(
+                            '${!hasLimits || spot.barIndex == 2
+                                ? 'Recorded'
+                                : spot.barIndex == 0
+                                ? 'Lower limit'
+                                : 'Upper limit'}  ${spot.y.toStringAsFixed(2)} $unit',
+                            TextStyle(
+                              color: theme.colorScheme.onInverseSurface,
+                            ),
+                          ),
                     ],
                   ),
                 ),

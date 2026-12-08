@@ -116,17 +116,14 @@ class _ObdTelemetryChartState extends State<ObdTelemetryChart> {
     final to = from + (maxX - minX) / scale;
     final view = series.viewport(from, to);
     final points = <FlSpot>[];
-    final timestamps = <DateTime?>[];
     final isolated = <FlSpot>{};
     for (final segment in view.segments) {
       if (points.isNotEmpty) {
         points.add(FlSpot.nullSpot);
-        timestamps.add(null);
       }
       for (final sample in segment) {
         final point = FlSpot(series.seconds(sample), sample.value!);
         points.add(point);
-        timestamps.add(sample.receivedAt);
         if (segment.length == 1) isolated.add(point);
       }
     }
@@ -290,13 +287,27 @@ class _ObdTelemetryChartState extends State<ObdTelemetryChart> {
                   ),
                 ],
                 lineTouchData: LineTouchData(
+                  getTouchedSpotIndicator: (bar, indexes) => [
+                    for (final index in indexes)
+                      if (index < 0 ||
+                          index >= bar.spots.length ||
+                          bar.spots[index].isNull())
+                        null
+                      else
+                        defaultTouchedIndicators(bar, [index]).single,
+                  ],
                   touchTooltipData: LineTouchTooltipData(
                     fitInsideHorizontally: true,
                     fitInsideVertically: true,
                     maxContentWidth: 180,
                     getTooltipColor: (_) => theme.colorScheme.inverseSurface,
                     getTooltipItems: (spots) => spots.map((spot) {
-                      final time = timestamps[spot.spotIndex]!.toLocal();
+                      if (!points.contains(FlSpot(spot.x, spot.y))) return null;
+                      final time = origin
+                          .add(
+                            Duration(microseconds: (spot.x * 1000000).round()),
+                          )
+                          .toLocal();
                       final clock =
                           '${time.hour.toString().padLeft(2, '0')}:${time.minute.toString().padLeft(2, '0')}:${time.second.toString().padLeft(2, '0')}.${time.millisecond.toString().padLeft(3, '0')}';
                       return LineTooltipItem(

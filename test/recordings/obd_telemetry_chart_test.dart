@@ -164,6 +164,20 @@ void main() {
       expect(tooltip.text, contains('1020 rpm'));
       expect(tooltip.text, contains('20.10 s elapsed'));
       expect(tooltip.text, contains('.100'));
+      final staleSpot = const FlSpot(90, 1090);
+      final staleBar = line.copyWith(spots: [...line.spots, staleSpot]);
+      expect(
+        chart.data.lineTouchData.touchTooltipData.getTooltipItems([
+          LineBarSpot(staleBar, 0, staleSpot),
+        ]).single,
+        isNull,
+      );
+      expect(
+        chart.data.lineTouchData.getTouchedSpotIndicator(line, [
+          line.spots.length,
+        ]).single,
+        isNull,
+      );
       expect(tester.takeException(), isNull);
     },
   );

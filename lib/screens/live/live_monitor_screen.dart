@@ -12,5 +12,6 @@ class LiveMonitorScreen extends StatelessWidget {
   Widget build(BuildContext context) => LiveObdView(
     title: 'Live Monitor',
     controller: controller ?? ObdController.instance,
+    showDemo: true,
   );
 }

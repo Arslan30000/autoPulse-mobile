@@ -208,7 +208,18 @@ void main() {
         );
         expect(find.byIcon(Icons.swap_horiz_rounded), findsOneWidget);
         expect(find.byTooltip('Change vehicle'), findsOneWidget);
+        expect(
+          find.widgetWithText(FilledButton, 'Record drive'),
+          findsOneWidget,
+        );
         await capture(tester, 'home-photo-${width.round()}');
+        if (width == 390) {
+          await tester.tap(find.widgetWithText(FilledButton, 'Record drive'));
+          await tester.pumpAndSettle();
+          expect(find.text('Bluetooth connection'), findsOneWidget);
+          Navigator.of(tester.element(find.text('Bluetooth connection'))).pop();
+          await tester.pumpAndSettle();
+        }
         if (width == 1280 && const bool.fromEnvironment('UPDATE_UI_PREVIEWS')) {
           final mouse = await tester.createGesture(
             kind: ui.PointerDeviceKind.mouse,
@@ -241,7 +252,7 @@ void main() {
       observeLifecycle: false,
     );
     await tester.pumpWidget(
-      app(LiveObdView(title: 'Live Monitor', controller: obd)),
+      app(LiveObdView(title: 'Live Monitor', controller: obd, showDemo: true)),
     );
     await tester.pumpAndSettle();
     expect(find.byType(TelemetryGauge), findsNWidgets(3));
@@ -251,7 +262,9 @@ void main() {
       expect(gauge.value, isNull);
       expect(gauge.quality, 'Disconnected');
     }
-    await capture(tester, 'live-390');
+    await tester.ensureVisible(find.text('Start demo'));
+    await tester.pumpAndSettle();
+    await capture(tester, 'live-demo-entry-390');
     await tester.pumpWidget(const SizedBox.shrink());
     obd.dispose();
     await tester.pumpAndSettle();
