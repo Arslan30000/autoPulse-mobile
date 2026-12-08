@@ -4,7 +4,6 @@ import 'package:autopulse_ai/core/theme/app_text_styles.dart';
 import 'package:autopulse_ai/core/widgets/brand_mark.dart';
 import 'package:autopulse_ai/core/widgets/connection_sheet.dart';
 import 'package:autopulse_ai/navigation/app_router.dart';
-import 'package:autopulse_ai/services/account_service.dart';
 import 'package:autopulse_ai/services/obd/obd_controller.dart';
 import 'package:autopulse_ai/screens/vehicle/vehicles_screen.dart';
 import 'package:autopulse_ai/screens/history/recordings_screen.dart';
@@ -13,6 +12,15 @@ import 'package:autopulse_ai/services/recording_sync_service.dart';
 
 class HomeScreen extends StatelessWidget {
   const HomeScreen({super.key});
+
+  static final _compactButtonStyle = TextButton.styleFrom(
+    backgroundColor: AppColors.primary.withValues(alpha: .12),
+    foregroundColor: AppColors.primary,
+    minimumSize: const Size(0, 36),
+    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+    textStyle: AppTextStyles.bodySmall.copyWith(fontWeight: FontWeight.w700),
+  );
 
   void _history(BuildContext context) {
     final store = ObdController.instance.repository;
@@ -44,16 +52,7 @@ class HomeScreen extends StatelessWidget {
                     ListenableBuilder(
                       listenable: ObdController.instance,
                       builder: (_, _) => TextButton.icon(
-                        style: TextButton.styleFrom(
-                          backgroundColor: AppColors.primary.withValues(
-                            alpha: .12,
-                          ),
-                          foregroundColor: AppColors.primary,
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 12,
-                            vertical: 8,
-                          ),
-                        ),
+                        style: _compactButtonStyle,
                         onPressed: () => showConnectionSheet(context),
                         icon: Icon(
                           ObdController.instance.isReady
@@ -65,22 +64,10 @@ class HomeScreen extends StatelessWidget {
                           ObdController.instance.isReady
                               ? 'Connected'
                               : 'Connect',
-                          style: const TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w700,
-                          ),
                         ),
                       ),
                     ),
                   ],
-                ),
-                const SizedBox(height: 24),
-                Text(
-                  _greeting(),
-                  style: AppTextStyles.headlineLarge.copyWith(
-                    fontWeight: FontWeight.w800,
-                    letterSpacing: -.8,
-                  ),
                 ),
                 const SizedBox(height: 20),
                 Container(
@@ -192,7 +179,7 @@ class HomeScreen extends StatelessWidget {
                     crossAxisCount: constraints.maxWidth >= 650 ? 3 : 2,
                     mainAxisSpacing: 12,
                     crossAxisSpacing: 12,
-                    mainAxisExtent: 120,
+                    mainAxisExtent: 112,
                     shrinkWrap: true,
                     physics: const NeverScrollableScrollPhysics(),
                     children: [
@@ -255,66 +242,59 @@ class HomeScreen extends StatelessWidget {
     ),
   );
 
-  String _greeting() {
-    final hour = DateTime.now().hour;
-    final greeting = hour < 12
-        ? 'Good morning'
-        : hour < 17
-        ? 'Good afternoon'
-        : 'Good evening';
-    final name = AccountService.instance.displayName.trim();
-    return name.isEmpty ? greeting : '$greeting, ${name.split(' ').first}';
-  }
-
   Widget _action(
     BuildContext context,
     String title,
     String subtitle,
     IconData icon,
     VoidCallback onTap,
-  ) => Material(
-    color: AppColors.surface,
-    borderRadius: BorderRadius.circular(20),
-    child: InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(20),
-      child: Container(
-        padding: const EdgeInsets.all(16),
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(20),
-          border: Border.all(color: AppColors.border),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            Row(
-              children: [
-                Icon(icon, size: 23, color: AppColors.primary),
-                const Spacer(),
-                const Icon(
-                  Icons.arrow_outward_rounded,
-                  size: 15,
-                  color: AppColors.textSecondary,
-                ),
-              ],
-            ),
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(title, style: AppTextStyles.titleSmall),
-                const SizedBox(height: 4),
-                Text(
-                  subtitle,
-                  style: AppTextStyles.bodySmall.copyWith(fontSize: 11),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ],
-            ),
-          ],
+  ) {
+    final radius = BorderRadius.circular(16);
+    return Material(
+      color: AppColors.surface,
+      borderRadius: radius,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: radius,
+        hoverColor: AppColors.primary.withValues(alpha: .24),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+          decoration: BoxDecoration(
+            borderRadius: radius,
+            border: Border.all(color: AppColors.border),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Row(
+                children: [
+                  Icon(icon, size: 23, color: AppColors.primary),
+                  const Spacer(),
+                  const Icon(
+                    Icons.arrow_outward_rounded,
+                    size: 15,
+                    color: AppColors.textSecondary,
+                  ),
+                ],
+              ),
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(title, style: AppTextStyles.titleSmall),
+                  const SizedBox(height: 4),
+                  Text(
+                    subtitle,
+                    style: AppTextStyles.bodySmall.copyWith(fontSize: 11),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ],
+              ),
+            ],
+          ),
         ),
       ),
-    ),
-  );
+    );
+  }
 }

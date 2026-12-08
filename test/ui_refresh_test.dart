@@ -185,7 +185,7 @@ void main() {
     expect(tester.takeException(), isNull);
   }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
 
-  for (final width in [390.0, 1280.0]) {
+  for (final width in [320.0, 390.0, 1280.0]) {
     testWidgets(
       'home at $width shows a static car photo and opens diagnostics',
       (tester) async {
@@ -202,7 +202,24 @@ void main() {
         );
         expect(photo, findsOneWidget);
         expect(find.text('Explore 3D'), findsNothing);
+        expect(
+          find.textContaining(RegExp(r'^Good (morning|afternoon|evening)')),
+          findsNothing,
+        );
+        expect(find.byIcon(Icons.swap_horiz_rounded), findsOneWidget);
+        expect(find.byTooltip('Change vehicle'), findsOneWidget);
         await capture(tester, 'home-photo-${width.round()}');
+        if (width == 1280 && const bool.fromEnvironment('UPDATE_UI_PREVIEWS')) {
+          final mouse = await tester.createGesture(
+            kind: ui.PointerDeviceKind.mouse,
+          );
+          await mouse.addPointer(
+            location: tester.getCenter(find.text('Diagnostics')),
+          );
+          await tester.pumpAndSettle();
+          await capture(tester, 'home-tools-hover');
+          await mouse.removePointer();
+        }
         await tester.drag(photo, const Offset(0, -280));
         await tester.pumpAndSettle();
         await tester.ensureVisible(find.text('Diagnostics'));
